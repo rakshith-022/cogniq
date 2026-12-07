@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Courses — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar">
+    <div class="wordmark"><div class="wordmark-mark" data-icon="brain"></div>COGN<span>IQ</span></div>
+    <div class="tagline">Teacher portal</div>
+    <a class="nav-link" href="/teacher/dashboard.html" data-icon="grid">My exams</a>
+    <a class="nav-link active" href="/teacher/courses.html" data-icon="users">Courses</a>
+    <a class="nav-link" href="/teacher/create-exam.html" data-icon="plus">Create exam</a>
+    <div class="nav-spacer"></div>
+    <div class="user-chip" id="userChip"></div>
+    <button class="logout-btn" onclick="Api.clearSession(); window.location.href='/index.html';" data-icon="logout">Log out</button>
+  </nav>
+
+  <main class="main">
+    <div class="page-hero">
+      <div><h1>Courses</h1><p>Scope exams to a class or batch — only enrolled students will see them.</p></div>
+      <button class="btn btn-primary" onclick="toggleCreatePanel()"><span data-icon="plus"></span>New course</button>
+    </div>
+
+    <div class="panel panel-hero" id="createPanel" style="display:none;">
+      <label>Course name</label>
+      <input type="text" id="courseName" placeholder="Data Structures & Algorithms">
+      <label>Section / code</label>
+      <input type="text" id="courseCode" placeholder="CS301-A">
+      <label>Description</label>
+      <textarea id="courseDesc" rows="2" placeholder="Optional"></textarea>
+      <button class="btn-primary" style="margin-top:14px;" onclick="createCourse()"><span data-icon="checkCircle"></span>Create</button>
+      <div class="error-msg" id="createError"></div>
+    </div>
+
+    <div id="coursesList"></div>
+  </main>
+</div>
+
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  const user = Api.requireRole("teacher");
+  if (user) document.getElementById("userChip").textContent = user.name + " · Teacher";
+
+  function toggleCreatePanel() {
+    const el = document.getElementById("createPanel");
+    el.style.display = el.style.display === "block" ? "none" : "block";
+  }
+
+  async function createCourse() {
+    const errEl = document.getElementById("createError");
+    errEl.textContent = "";
+    const name = document.getElementById("courseName").value.trim();
+    const code = document.getElementById("courseCode").value.trim();
+    if (!name || !code) { errEl.textContent = "Name and section code are required."; return; }
+    try {
+      await Api.createCourse({ name, code, description: document.getElementById("courseDesc").value.trim() });
+      document.getElementById("courseName").value = "";
+      document.getElementById("courseCode").value = "";
+      document.getElementById("courseDesc").value = "";
+      toggleCreatePanel();
+      loadCourses();
+    } catch (e) { errEl.textContent = e.message; }
+  }
+
+  async function loadCourses() {
+    const courses = await Api.listCourses();
+    const container = document.getElementById("coursesList");
+    if (!courses.length) {
+      container.innerHTML = `<div class="empty-state">No courses yet. Exams without a course are visible to every student — create one to scope exams to a specific class.</div>`;
+      return;
+    }
+    container.innerHTML = "";
+    for (const c of courses) {
+      const panel = document.createElement("div");
+      panel.className = "panel";
+      panel.innerHTML = `
+        <div class="flex-between">
+          <div class="flex-row">
+            <div class="icon-badge" style="background:rgba(139,124,246,0.12); color:var(--violet);">${icon("users")}</div>
+            <div>
+              <h2 style="margin-bottom:2px;">${c.name} <span class="pill pill-neutral">${c.code}</span></h2>
+              <p style="margin:0;">${c.description || ""}</p>
+            </div>
+          </div>
+          <div class="stat-value" style="font-size:1.3rem;">${c.student_count}<div class="stat-label">enrolled</div></div>
+        </div>
+        <div style="margin-top:14px;">
+          <div class="flex-row">
+            <input type="text" id="enroll-${c.id}" placeholder="student1@college.edu, student2@college.edu, …" style="flex:1;">
+            <button class="btn-small btn-primary" onclick="enroll(${c.id})">${icon("plus")}Enroll</button>
+            <button class="btn-small" onclick="toggleRoster(${c.id})">${icon("eye")}Roster</button>
+          </div>
+          <div class="hint" id="enrollResult-${c.id}"></div>
+          <div id="roster-${c.id}" style="display:none; margin-top:12px;"></div>
+        </div>
+      `;
+      container.appendChild(panel);
+      applyIcons(panel);
+    }
+  }
+
+  async function enroll(courseId) {
+    const field = document.getElementById(`enroll-${courseId}`);
+    const emails = field.value.split(",").map(e => e.trim()).filter(Boolean);
+    if (!emails.length) return;
+    const resultEl = document.getElementById(`enrollResult-${courseId}`);
+    try {
+      const r = await Api.enrollStudents(courseId, emails);
+      let msg = [];
+      if (r.enrolled.length) msg.push(`Enrolled: ${r.enrolled.join(", ")}`);
+      if (r.already_enrolled.length) msg.push(`Already enrolled: ${r.already_enrolled.join(", ")}`);
+      if (r.not_found.length) msg.push(`Not found (must already have a COGNIQ student account): ${r.not_found.join(", ")}`);
+      resultEl.innerHTML = msg.join("<br>");
+      field.value = "";
+      loadCourses();
+    } catch (e) { resultEl.textContent = e.message; }
+  }
+
+  async function toggleRoster(courseId) {
+    const el = document.getElementById(`roster-${courseId}`);
+    if (el.style.display === "block") { el.style.display = "none"; return; }
+    const roster = await Api.courseRoster(courseId);
+    if (!roster.length) {
+      el.innerHTML = `<div class="hint">No students enrolled yet.</div>`;
+    } else {
+      el.innerHTML = `<table><thead><tr><th>Name</th><th>Email</th><th></th></tr></thead><tbody>` +
+        roster.map(s => `<tr><td>${s.name}</td><td>${s.email}</td><td><button class="btn-small btn-danger" onclick="removeStudent(${courseId}, ${s.id})">${icon("trash")}</button></td></tr>`).join("") +
+        `</tbody></table>`;
+      applyIcons(el);
+    }
+    el.style.display = "block";
+  }
+
+  async function removeStudent(courseId, studentId) {
+    if (!confirm("Remove this student from the course?")) return;
+    await Api.unenroll(courseId, studentId);
+    document.getElementById(`roster-${courseId}`).style.display = "none";
+    loadCourses();
+  }
+
+  loadCourses();
+</script>
+</body>
+</html>

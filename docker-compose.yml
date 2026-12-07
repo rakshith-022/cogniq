@@ -1,0 +1,40 @@
+# COGNIQ + PostgreSQL.
+#   1. cp .env.example .env   and fill in SECRET_KEY and POSTGRES_PASSWORD
+#   2. docker compose up -d --build
+#   3. docker compose run --rm app python create_admin.py --email you@college.edu --name "Your Name"
+#   4. open http://localhost:8000
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cogniq
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: cogniq
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cogniq -d cogniq"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      COGNIQ_ENV: production
+      DATABASE_URL: postgresql+psycopg2://cogniq:${POSTGRES_PASSWORD}@db:5432/cogniq
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      ALLOW_TEACHER_SELF_REGISTRATION: "false"
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+      CODE_EXEC_MAX_CONCURRENCY: ${CODE_EXEC_MAX_CONCURRENCY:-4}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+    ports:
+      - "8000:8000"
+
+volumes:
+  pgdata:

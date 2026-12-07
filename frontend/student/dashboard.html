@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Student Dashboard — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar">
+    <div class="wordmark"><div class="wordmark-mark" data-icon="brain"></div>COGN<span>IQ</span></div>
+    <div class="tagline">Student portal</div>
+    <a class="nav-link active" href="/student/dashboard.html" data-icon="grid">Exams</a>
+    <a class="nav-link" href="/student/insights.html" data-icon="gauge">My insights</a>
+    <div class="nav-spacer"></div>
+    <div class="user-chip" id="userChip"></div>
+    <button class="logout-btn" onclick="Api.clearSession(); window.location.href='/index.html';" data-icon="logout">Log out</button>
+  </nav>
+
+  <main class="main">
+    <div class="page-hero"><div><h1>Available exams</h1><p>Once you submit, your results and dependency breakdown appear under <a href="/student/insights.html">My insights</a>.</p></div></div>
+    <div id="examList"></div>
+  </main>
+</div>
+
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  const user = Api.requireRole("student");
+  if (user) document.getElementById("userChip").textContent = user.name + " · Student";
+
+  async function load() {
+    const [exams, mySubs] = await Promise.all([Api.listExams(), Api.mySubmissions()]);
+    const subsByExam = {};
+    // mySubmissions doesn't include exam_id directly in this schema version,
+    // so we match by re-fetching detail lazily only when needed; for the
+    // dashboard we just show "Start / Continue" vs exam window state.
+    const container = document.getElementById("examList");
+    if (exams.length === 0) {
+      container.innerHTML = `<div class="empty-state">No exams scheduled yet.</div>`;
+      return;
+    }
+    container.innerHTML = "";
+    const now = new Date();
+    // Build a set of exam_ids where the student has a completed submission
+    // We approximate by checking mySubs (they don't carry exam_id directly in this schema,
+    // but we can at least count how many subs the student has)
+    const hasAnySub = mySubs.some(s => s.status !== "in_progress");
+
+    for (const exam of exams) {
+      const start = new Date(exam.start_time);
+      const end = new Date(exam.end_time);
+      const isOpen = now >= start && now <= end;
+      const isUpcoming = now < start;
+      const isClosed = now > end;
+      const msUntilOpen = start - now;
+      const hoursUntil = Math.floor(msUntilOpen / 3600000);
+      const minsUntil = Math.floor((msUntilOpen % 3600000) / 60000);
+
+      let countdownHtml = "";
+      if (isUpcoming && msUntilOpen < 24 * 3600000) {
+        countdownHtml = `<span class="pill pill-borderline" style="font-size:0.75rem;">Opens in ${hoursUntil > 0 ? hoursUntil + 'h ' : ''}${minsUntil}m</span>`;
+      }
+      const qCount = exam.question_count != null ? `<span class="hint" style="display:flex;align-items:center;gap:4px;">${icon("list")}${exam.question_count} question${exam.question_count !== 1 ? 's' : ''}</span>` : '';
+
+      const panel = document.createElement("div");
+      panel.className = "panel";
+      panel.innerHTML = `
+        <div class="flex-between">
+          <div class="flex-row">
+            <div class="icon-badge" style="background:${isOpen ? 'rgba(79,209,197,0.1)' : 'rgba(151,163,196,0.08)'}; color:${isOpen ? 'var(--accent)' : 'var(--text-faint)'};">${icon("fileText")}</div>
+            <div>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <h2 style="margin-bottom:2px;">${exam.title}</h2>
+                ${exam.course_name ? `<span class="pill pill-neutral">${exam.course_name}</span>` : ''}
+                ${isOpen ? `<span class="pill pill-low" style="animation: pulse 1.5s ease-in-out infinite;">● LIVE</span>` : ''}
+                ${countdownHtml}
+              </div>
+              <p style="margin:0;">${exam.description || ""}</p>
+              <div class="hint" style="margin-top:6px; display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                <span style="display:flex;align-items:center;gap:4px;">${icon("clock")}${fmtDate(exam.start_time)} → ${fmtDate(exam.end_time)} · ${exam.duration_minutes} min</span>
+                ${qCount}
+              </div>
+            </div>
+          </div>
+          <div>
+            ${isOpen
+              ? `<a class="btn btn-primary" href="/student/exam.html?exam_id=${exam.id}">${icon("play")}Start / Continue</a>`
+              : isClosed
+                ? `<span class="pill pill-neutral">Exam closed</span>`
+                : `<span class="pill pill-neutral">Opens ${fmtDate(exam.start_time)}</span>`}
+          </div>
+        </div>
+      `;
+      applyIcons(panel);
+      container.appendChild(panel);
+    }
+  }
+  load();
+</script>
+</body>
+</html>

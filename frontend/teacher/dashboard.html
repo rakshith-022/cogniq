@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Teacher Dashboard — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar">
+    <div class="wordmark"><div class="wordmark-mark" data-icon="brain"></div>COGN<span>IQ</span></div>
+    <div class="tagline">Teacher portal</div>
+    <a class="nav-link active" href="/teacher/dashboard.html" data-icon="grid">My exams</a>
+    <a class="nav-link" href="/teacher/courses.html" data-icon="users">Courses</a>
+    <a class="nav-link" href="/teacher/create-exam.html" data-icon="plus">Create exam</a>
+    <div class="nav-spacer"></div>
+    <div class="user-chip" id="userChip"></div>
+    <button class="logout-btn" onclick="Api.clearSession(); window.location.href='/index.html';" data-icon="logout">Log out</button>
+  </nav>
+
+  <main class="main">
+    <div class="page-hero">
+      <div>
+        <h1>My exams</h1>
+        <p>Schedule exams, then review flagged submissions once students finish.</p>
+      </div>
+      <a class="btn btn-primary" href="/teacher/create-exam.html"><span data-icon="plus"></span>New exam</a>
+    </div>
+
+    <div id="examList"></div>
+  </main>
+</div>
+
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  const user = Api.requireRole("teacher");
+  if (user) document.getElementById("userChip").textContent = user.name + " · Teacher";
+
+  async function load() {
+    const exams = await Api.listExams();
+    _editExamCache = exams;
+    const container = document.getElementById("examList");
+    if (exams.length === 0) {
+      container.innerHTML = `<div class="empty-state">No exams yet. Create your first one to get started.</div>`;
+      return;
+    }
+    container.innerHTML = "";
+    for (const exam of exams) {
+      const panel = document.createElement("div");
+      panel.className = "panel";
+      const now = new Date();
+      const start = new Date(exam.start_time);
+      const end = new Date(exam.end_time);
+      const isLive = now >= start && now <= end;
+      const isUpcoming = now < start;
+      const isEnded = now > end;
+      const statusPill = isLive
+        ? `<span class="pill pill-low" style="animation: pulse 1.5s ease-in-out infinite;">● LIVE</span>`
+        : isUpcoming
+          ? `<span class="pill pill-neutral">Upcoming</span>`
+          : `<span class="pill pill-borderline">Ended</span>`;
+
+      panel.innerHTML = `
+        <div class="flex-between">
+          <div class="flex-row">
+            <div class="icon-badge" style="background:rgba(79,209,197,0.1); color:var(--accent);">${icon("fileText")}</div>
+            <div>
+              <div class="flex-row" style="gap:8px; align-items:center; flex-wrap:wrap;">
+                <h2 style="margin-bottom:2px;">${exam.title}</h2>
+                ${statusPill}
+              </div>
+              <p style="margin:0;">${exam.description || ""}</p>
+            </div>
+          </div>
+          <div class="flex-row" style="flex-wrap:wrap; gap:6px;">
+            ${isLive ? `<a class="btn btn-small btn-primary" href="/teacher/live.html?exam_id=${exam.id}">${icon("eye")}Live monitor</a>` : `<a class="btn btn-small" href="/teacher/live.html?exam_id=${exam.id}">${icon("eye")}Live monitor</a>`}
+            <a class="btn btn-small btn-violet" href="/teacher/review.html?exam_id=${exam.id}">${icon("chart")}Review & analytics</a>
+            <button class="btn btn-small" onclick="cloneExam(${exam.id}, '${exam.title.replace(/'/g, "\\'")}', this)">${icon("copy")}Duplicate</button>
+            <button class="btn btn-small ${exam.results_released ? 'btn-danger' : 'btn-primary'}" onclick="toggleRelease(${exam.id}, ${exam.results_released}, this)">${exam.results_released ? icon('xCircle') + 'Hide results' : icon('checkCircle') + 'Publish results'}</button>
+            <a class="btn btn-small" href="/teacher/exam-editor.html?exam_id=${exam.id}">${icon('info')}Edit questions</a>
+            <button class="btn btn-small btn-danger" onclick="deleteExam(${exam.id}, this)">${icon('trash')}Delete</button>
+          </div>
+        </div>
+        <div style="margin-top:12px; display:flex; gap:20px; flex-wrap:wrap;">
+          <span class="hint" style="display:flex; align-items:center; gap:5px;">${icon("clock")}Window: ${fmtDate(exam.start_time)} → ${fmtDate(exam.end_time)}</span>
+          <span class="hint" style="display:flex; align-items:center; gap:5px;">${icon("clock")}Duration: ${exam.duration_minutes} min</span>
+          ${exam.question_count != null ? `<span class="hint">${icon("list")}${exam.question_count} question${exam.question_count !== 1 ? 's' : ''}</span>` : ''}
+          ${exam.submission_count != null ? `<span class="hint">${icon("users")}${exam.submission_count} submission${exam.submission_count !== 1 ? 's' : ''}</span>` : ''}
+          <span class="pill ${exam.results_released ? 'pill-low' : 'pill-neutral'}" style="font-size:0.76rem;">${exam.results_released ? '✓ Results published' : '⬛ Results hidden'}</span>
+        </div>
+      `;
+      applyIcons(panel);
+      container.appendChild(panel);
+    }
+  }
+  load();
+
+  async function cloneExam(examId, title, btn) {
+    if (!confirm(`Duplicate "${title}"? A copy will be created with the same questions, shifted 1 week forward.`)) return;
+    btn.disabled = true;
+    btn.textContent = "Duplicating…";
+    try {
+      const r = await Api.request(`/exams/${examId}/clone`, { method: "POST" });
+      showToast(`"${r.title}" created`, { kind: "success" });
+      load();
+    } catch (e) {
+      showToast("Failed: " + e.message, { kind: "error" });
+      btn.disabled = false;
+      btn.innerHTML = icon("copy") + "Duplicate";
+      applyIcons(btn);
+    }
+  }
+
+  let _editExamCache = [];
+  let _editingExamId = null;
+
+  async function openEditModal(examId) {
+    _editingExamId = examId;
+    // Use cached list from load() or refetch
+    const exams = _editExamCache.length ? _editExamCache : await Api.listExams();
+    const exam = exams.find(function(e) { return e.id === examId; });
+    if (!exam) { showToast("Exam not found", { kind: "error" }); return; }
+    document.getElementById("editTitle").value = exam.title || "";
+    document.getElementById("editDesc").value = exam.description || "";
+    document.getElementById("editDuration").value = exam.duration_minutes || 60;
+    document.getElementById("editResultsReleased").checked = !!exam.results_released;
+    var toLocal = function(iso) { return iso ? iso.replace("Z","").slice(0,16) : ""; };
+    document.getElementById("editStart").value = toLocal(exam.start_time);
+    document.getElementById("editEnd").value = toLocal(exam.end_time);
+    document.getElementById("editModal").style.display = "flex";
+    document.getElementById("editError").textContent = "";
+    applyIcons(document.getElementById("editModal"));
+  }
+
+  function closeEditModal() {
+    document.getElementById("editModal").style.display = "none";
+    _editingExamId = null;
+  }
+
+  async function saveEditModal() {
+    if (!_editingExamId) return;
+    var payload = {
+      title: document.getElementById("editTitle").value.trim(),
+      description: document.getElementById("editDesc").value.trim(),
+      duration_minutes: parseInt(document.getElementById("editDuration").value) || 60,
+      results_released: document.getElementById("editResultsReleased").checked,
+    };
+    var s = document.getElementById("editStart").value;
+    var e = document.getElementById("editEnd").value;
+    if (s) payload.start_time = new Date(s).toISOString();
+    if (e) payload.end_time = new Date(e).toISOString();
+    try {
+      await Api.request("/exams/" + _editingExamId, { method: "PATCH", body: JSON.stringify(payload) });
+      showToast("Exam updated", { kind: "success" });
+      closeEditModal();
+      load();
+    } catch (err) {
+      document.getElementById("editError").textContent = err.message;
+    }
+  }
+
+  async function deleteExam(examId, btn) {
+    if (!confirm("Delete this exam? This cannot be undone and all student submissions will be removed.")) return;
+    btn.disabled = true;
+    btn.textContent = "Deleting…";
+    try {
+      await Api.request("/exams/" + examId, { method: "DELETE" });
+      showToast("Exam deleted", { kind: "success" });
+      load();
+    } catch (err) {
+      showToast("Failed: " + err.message, { kind: "error" });
+      btn.disabled = false;
+      btn.innerHTML = icon("trash") + "Delete";
+      applyIcons(btn);
+    }
+  }
+
+
+  async function toggleRelease(examId, currentlyReleased, btn) {
+    const newState = !currentlyReleased;
+    btn.disabled = true;
+    btn.textContent = "Saving…";
+    try {
+      await Api.request("/exams/" + examId, {
+        method: "PATCH",
+        body: JSON.stringify({ results_released: newState })
+      });
+      showToast(newState ? "Results published to students" : "Results hidden from students", { kind: newState ? "success" : "warn" });
+      load();
+    } catch (err) {
+      showToast("Failed: " + err.message, { kind: "error" });
+      btn.disabled = false;
+    }
+  }
+
+</script>
+
+<!-- Edit Exam Modal -->
+<div id="editModal" style="display:none; position:fixed; inset:0; background:rgba(10,15,28,0.85); z-index:200; align-items:center; justify-content:center; backdrop-filter:blur(4px);">
+  <div class="panel" style="max-width:520px; width:90%; padding:28px;">
+    <div class="flex-between" style="margin-bottom:16px;">
+      <h2 style="margin:0;">Edit exam</h2>
+      <button class="btn-small" onclick="closeEditModal()">&#10005; Close</button>
+    </div>
+    <label>Title</label>
+    <input type="text" id="editTitle" style="margin-bottom:12px;">
+    <label>Description</label>
+    <textarea id="editDesc" rows="2" style="margin-bottom:12px;"></textarea>
+    <div class="stat-grid" style="margin-bottom:12px;">
+      <div>
+        <label>Starts</label>
+        <input type="datetime-local" id="editStart">
+      </div>
+      <div>
+        <label>Ends</label>
+        <input type="datetime-local" id="editEnd">
+      </div>
+      <div>
+        <label>Duration (min)</label>
+        <input type="number" id="editDuration">
+      </div>
+    </div>
+    <label class="flex-row" style="gap:8px; margin-bottom:12px;">
+      <input type="checkbox" id="editResultsReleased" style="width:auto;">
+      <span>Publish results to students</span>
+    </label>
+    <div style="display:flex; gap:10px; margin-top:4px;">
+      <button class="btn-primary" onclick="saveEditModal()"><span data-icon="checkCircle"></span>Save changes</button>
+      <button class="btn-small" onclick="closeEditModal()">Cancel</button>
+    </div>
+    <div id="editError" class="error-msg" style="margin-top:10px;"></div>
+  </div>
+</div>
+
+</body>
+</html>

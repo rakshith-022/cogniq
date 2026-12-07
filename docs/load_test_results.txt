@@ -1,0 +1,64 @@
+COGNIQ load test - raw output
+Date:    2026-11-07
+Machine: 1 CPU core(s), Python 3.12.3, SQLite (WAL), ONE uvicorn worker, bcrypt cost 12
+NOTE:    the load generator ran on the SAME core(s) as the server, which makes these figures pessimistic.
+
+##### Scenario A: 60 students log in AND start at the same instant #####
+  bulk import of 60 accounts took 13.2s
+
+=== 60 students, all starting at the same instant ===
+endpoint                       n   p50 ms   p95 ms   max ms  errors
+-------------------------------------------------------------------
+POST /auth/login              60     8644    13189    14782       0
+POST /submissions/start       60     4620     9682     9775       0
+POST /submissions/heartbeat   240      216      673     1852       0
+POST /submissions/telemetry   240      227      540     1121       0
+POST /submissions/answer     360      268      773     1968       0
+POST /submissions/finalize (graded)    60      913     1596     2755       0
+-------------------------------------------------------------------
+1020 requests in 20.0s  ->  51.0 requests/sec,  0 errors
+
+=== teacher-side heavy endpoints with 60 submissions ===
+endpoint                       n   p50 ms   p95 ms   max ms  errors
+-------------------------------------------------------------------
+GET /live/{exam}               1       13       13       13       0
+GET roster                     1       23       23       23       0
+GET collusion (O(n^2))         1       25       25       25       0
+GET review queue               1       13       13       13       0
+-------------------------------------------------------------------
+4 requests in 0.1s  ->  53.3 requests/sec,  0 errors
+
+Integrity check: 60/60 submissions graded and stored.
+
+##### Scenario B: 60 students already logged in (pre-exam), then all start at the same instant #####
+  bulk import of 60 accounts took 13.4s
+
+=== login phase (spread out, before the exam) ===
+endpoint                       n   p50 ms   p95 ms   max ms  errors
+-------------------------------------------------------------------
+POST /auth/login (pre-exam)    60     1842     1896     1911       0
+-------------------------------------------------------------------
+60 requests in 13.8s  ->  4.3 requests/sec,  0 errors
+
+=== 60 students, all starting at the same instant ===
+endpoint                       n   p50 ms   p95 ms   max ms  errors
+-------------------------------------------------------------------
+POST /submissions/start       60      317      771      784       0
+POST /submissions/heartbeat   240      287      460      724       0
+POST /submissions/telemetry   240      284      495      702       0
+POST /submissions/answer     360      327      934     2992       0
+POST /submissions/finalize (graded)    60     1223     2514     3413       0
+-------------------------------------------------------------------
+960 requests in 8.6s  ->  111.1 requests/sec,  0 errors
+
+=== teacher-side heavy endpoints with 60 submissions ===
+endpoint                       n   p50 ms   p95 ms   max ms  errors
+-------------------------------------------------------------------
+GET /live/{exam}               1       13       13       13       0
+GET roster                     1       26       26       26       0
+GET collusion (O(n^2))         1       29       29       29       0
+GET review queue               1       15       15       15       0
+-------------------------------------------------------------------
+4 requests in 0.1s  ->  48.4 requests/sec,  0 errors
+
+Integrity check: 60/60 submissions graded and stored.

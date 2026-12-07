@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Account — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="center-page">
+  <div class="panel" style="width:440px;">
+    <div class="wordmark"><div class="wordmark-mark" data-icon="brain"></div>COGN<span>IQ</span></div>
+    <h2 style="margin-top:14px;">Your account</h2>
+    <p id="who" style="margin:0 0 6px;"></p>
+    <hr class="divider">
+    <h3>Change password</h3>
+    <label>Current password</label><input type="password" id="cur" autocomplete="current-password">
+    <label>New password <span class="hint">(at least 8 characters)</span></label><input type="password" id="new1" autocomplete="new-password">
+    <label>Repeat new password</label><input type="password" id="new2" autocomplete="new-password">
+    <div class="flex-row" style="margin-top:16px;">
+      <button class="btn-primary" onclick="change()"><span data-icon="lock"></span>Update password</button>
+      <a class="btn" id="back" href="/index.html"><span data-icon="arrowLeft"></span>Back</a>
+    </div>
+    <div class="error-msg" id="err"></div><div class="success-msg" id="ok"></div>
+  </div>
+</div>
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  const user = Api.requireRole(null);
+  if (user) {
+    document.getElementById("who").innerHTML = `<strong>${escapeText(user.name)}</strong><br><span class="hint">${escapeText(user.email)} · ${escapeText(user.role)}</span>`;
+    document.getElementById("back").href = user.role === "admin" ? "/admin/dashboard.html" : user.role === "teacher" ? "/teacher/dashboard.html" : "/student/dashboard.html";
+  }
+  async function change() {
+    const err = document.getElementById("err"), ok = document.getElementById("ok");
+    err.textContent = ""; ok.textContent = "";
+    const a = document.getElementById("cur").value, b = document.getElementById("new1").value, c = document.getElementById("new2").value;
+    if (!a || !b) { err.textContent = "Fill in all the fields."; return; }
+    if (b !== c) { err.textContent = "The new passwords don't match."; return; }
+    try { await Api.changePassword(a, b); ok.textContent = "Password updated."; ["cur", "new1", "new2"].forEach(i => document.getElementById(i).value = ""); }
+    catch (e) { err.textContent = e.message; }
+  }
+</script>
+</body></html>

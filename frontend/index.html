@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>COGNIQ — AI-Aware Online Exams</title>
+<link rel="stylesheet" href="/css/style.css">
+<style>
+  .hero-split { display: grid; grid-template-columns: 1.15fr 1fr; min-height: 100vh; }
+  .hero-left {
+    padding: 60px 56px; display: flex; flex-direction: column; justify-content: center;
+    background:
+      radial-gradient(700px 420px at 15% 20%, rgba(79,209,197,0.14), transparent 65%),
+      radial-gradient(600px 420px at 85% 80%, rgba(139,124,246,0.12), transparent 65%);
+    position: relative; overflow: hidden;
+  }
+  .hero-left::before {
+    content: ""; position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+                       linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
+    background-size: 42px 42px; mask-image: radial-gradient(600px 500px at 30% 30%, black, transparent);
+  }
+  .hero-content { position: relative; max-width: 480px; }
+  .hero-badge {
+    display: inline-flex; align-items: center; gap: 7px; font-size: 0.76rem; font-weight: 600;
+    color: var(--accent-bright); background: rgba(79,209,197,0.1); border: 1px solid rgba(79,209,197,0.25);
+    padding: 5px 13px; border-radius: 100px; margin-bottom: 22px;
+  }
+  .hero-content h1 { font-size: 2.5rem; line-height: 1.12; margin-bottom: 16px; }
+  .hero-content h1 .grad { background: linear-gradient(135deg, var(--accent-bright), var(--violet)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero-content > p { font-size: 1.02rem; margin-bottom: 34px; }
+  .feature-row { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 20px; }
+  .feature-row .icon-badge { background: var(--bg-panel-raised); border: 1px solid var(--border-soft); color: var(--accent); }
+  .feature-row strong { font-size: 0.92rem; color: var(--text); display: block; margin-bottom: 2px; }
+  .feature-row span { font-size: 0.83rem; color: var(--text-faint); }
+
+  .hero-right { display: flex; align-items: center; justify-content: center; padding: 40px; background: var(--bg-panel); border-left: 1px solid var(--border-soft); }
+
+  @media (max-width: 900px) {
+    .hero-split { grid-template-columns: 1fr; }
+    .hero-left { padding: 40px 28px; min-height: 40vh; }
+    .hero-content h1 { font-size: 1.9rem; }
+  }
+</style>
+</head>
+<body>
+
+<div class="hero-split">
+  <div class="hero-left">
+    <div class="hero-content">
+      <div class="hero-badge" data-icon="sparkles">Behavioral integrity, not just answer-checking</div>
+      <h1>Exams that measure <span class="grad">understanding</span>, not just output.</h1>
+      <p>COGNIQ grades what you wrote and analyzes how you got there — pasted content, revision patterns, focus loss — so teachers can tell effort from copy-paste without guessing.</p>
+
+      <div class="feature-row">
+        <div class="icon-badge" data-icon="fingerprint"></div>
+        <div><strong>Behavioral dependency scoring</strong><span>Keystrokes, paste ratio, idle gaps, and camera signals combine into one explainable score — powered by a Random Forest classifier trained on real exam telemetry.</span></div>
+      </div>
+      <div class="feature-row">
+        <div class="icon-badge" data-icon="code"></div>
+        <div><strong>Real compilers, 5 languages</strong><span>Python, JavaScript, C, C++, and Java — code runs against actual test cases with Monaco editor (VS Code's engine).</span></div>
+      </div>
+      <div class="feature-row">
+        <div class="icon-badge" data-icon="scale"></div>
+        <div><strong>Human always decides</strong><span>Nothing is auto-penalized. Every flag routes to a teacher with full evidence, ML probabilities, and an audit trail.</span></div>
+      </div>
+      <div class="feature-row">
+        <div class="icon-badge" data-icon="eye"></div>
+        <div><strong>Live proctoring dashboard</strong><span>Real-time per-student risk cards with camera, paste, tab-switch, right-click, and DevTools signals.</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="hero-right">
+    <div class="panel auth-card" style="margin:0;">
+      <div class="wordmark">
+        <div class="wordmark-mark" data-icon="brain"></div>
+        COGN<span>IQ</span>
+      </div>
+      <p class="tagline" style="margin-bottom:22px;">Sign in to your portal</p>
+
+      <div class="tab-group" style="width:100%; margin-bottom:18px;">
+        <button id="tabLogin" class="tab-btn active" style="flex:1;" onclick="showTab('login')">Log in</button>
+        <button id="tabRegister" class="tab-btn" style="flex:1;" onclick="showTab('register')">Register</button>
+      </div>
+
+      <!-- LOGIN -->
+      <div id="loginForm">
+        <label>Email</label>
+        <input type="email" id="loginEmail" placeholder="you@college.edu" onkeydown="if(event.key==='Enter') doLogin()">
+        <label>Password</label>
+        <div style="position:relative;">
+          <input type="password" id="loginPassword" placeholder="••••••••" style="padding-right:40px;" onkeydown="if(event.key==='Enter') doLogin()">
+          <button type="button" onclick="togglePw('loginPassword',this)" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-faint);cursor:pointer;font-size:0.85rem;" title="Show/hide">👁</button>
+        </div>
+        <button class="btn-primary" id="loginBtn" style="width:100%; margin-top:20px; justify-content:center;" onclick="doLogin()">
+          <span data-icon="send"></span>Log in
+        </button>
+        <div class="error-msg" id="loginError"></div>
+
+        <hr class="divider">
+        <p style="font-size:0.76rem; line-height:1.7;">
+          <strong style="color:var(--text-dim);">Demo accounts</strong> <span class="hint">(run <code>python seed.py</code> first)</span><br>
+          Teacher &nbsp;<code>teacher@cogniq.demo</code><br>
+          Student &nbsp;<code>student@cogniq.demo</code><br>
+          Admin &nbsp;&nbsp;<code>admin@cogniq.demo</code><br>
+          <span class="hint">password for all: password123</span>
+        </p>
+      </div>
+
+      <!-- REGISTER -->
+      <div id="registerForm" style="display:none;">
+        <label>Full name</label>
+        <input type="text" id="regName" placeholder="Jane Doe">
+        <label>Email</label>
+        <input type="email" id="regEmail" placeholder="you@college.edu">
+        <label>Password</label>
+        <input type="password" id="regPassword" placeholder="••••••••">
+        <label>I am a...</label>
+        <select id="regRole">
+          <option value="student">Student</option>
+          <option value="teacher">Teacher</option>
+        </select>
+        <button class="btn-primary" style="width:100%; margin-top:20px; justify-content:center;" onclick="doRegister()">
+          <span data-icon="plus"></span>Create account
+        </button>
+        <div class="error-msg" id="regError"></div>
+        <div class="success-msg" id="regSuccess"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  (function(){
+    const user = Api.getUser();
+    if (user && Api.getToken()) {
+      window.location.href = user.role === "admin" ? "/admin/dashboard.html"
+        : user.role === "teacher" ? "/teacher/dashboard.html" : "/student/dashboard.html";
+    }
+  })();
+
+  function showTab(which) {
+    document.getElementById("loginForm").style.display = which === "login" ? "block" : "none";
+    document.getElementById("registerForm").style.display = which === "register" ? "block" : "none";
+    document.getElementById("tabLogin").classList.toggle("active", which === "login");
+    document.getElementById("tabRegister").classList.toggle("active", which === "register");
+  }
+
+  async function doLogin() {
+    const email = document.getElementById("loginEmail").value.trim();
+    const password = document.getElementById("loginPassword").value;
+    const errEl = document.getElementById("loginError");
+    const btn = document.getElementById("loginBtn");
+    errEl.textContent = "";
+    if (btn) { btn.disabled = true; btn.textContent = "Signing in…"; }
+    try {
+      const data = await Api.login(email, password);
+      Api.setSession(data.access_token, data.user);
+      window.location.href = data.user.role === "admin" ? "/admin/dashboard.html"
+        : data.user.role === "teacher" ? "/teacher/dashboard.html" : "/student/dashboard.html";
+    } catch (e) {
+      errEl.textContent = e.message;
+      if (btn) { btn.disabled = false; btn.innerHTML = '<span data-icon="send"></span>Log in'; applyIcons(btn); }
+    }
+  }
+
+  function togglePw(inputId, btn) {
+    const inp = document.getElementById(inputId);
+    if (inp.type === "password") { inp.type = "text"; btn.textContent = "🙈"; }
+    else { inp.type = "password"; btn.textContent = "👁"; }
+  }
+
+  async function doRegister() {
+    const name = document.getElementById("regName").value.trim();
+    const email = document.getElementById("regEmail").value.trim();
+    const password = document.getElementById("regPassword").value;
+    const role = document.getElementById("regRole").value;
+    const errEl = document.getElementById("regError");
+    const okEl = document.getElementById("regSuccess");
+    errEl.textContent = ""; okEl.textContent = "";
+    try {
+      await Api.register(name, email, password, role);
+      okEl.textContent = "Account created — you can log in now.";
+      showTab("login");
+      document.getElementById("loginEmail").value = email;
+    } catch (e) {
+      errEl.textContent = e.message;
+    }
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Audit log — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar" id="sidebar"></nav>
+  <main class="main">
+    <div class="page-hero"><div><h1>Audit log</h1>
+      <p>An append-only record of logins, grade changes, verdicts, publishing, and account changes — who did what, and when.</p></div></div>
+    <div class="panel">
+      <div class="flex-row" style="margin-bottom:12px; flex-wrap:wrap;">
+        <select id="actionFilter" style="width:auto;" onchange="load(1)">
+          <option value="">All actions</option><option value="login">Logins</option><option value="user.">Account changes</option>
+          <option value="password">Password changes</option><option value="exam.">Exams</option><option value="results">Publishing</option>
+          <option value="verdict">Verdicts</option><option value="grade">Grade overrides</option><option value="course">Courses</option>
+          <option value="accommodation">Accommodations</option><option value="retention">Data retention</option><option value="bank">Question bank</option>
+        </select>
+        <input type="text" id="actor" placeholder="Filter by actor email…" style="flex:1; min-width:200px;" oninput="debounced()">
+      </div>
+      <div style="overflow-x:auto;"><table>
+        <thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Target</th><th>Details</th><th>IP</th></tr></thead>
+        <tbody id="auditBody"></tbody></table></div>
+      <div id="pager"></div>
+    </div>
+  </main>
+</div>
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  renderAdminSidebar("audit");
+  const me = Api.requireRole("admin");
+  if (me) document.getElementById("userChip").textContent = me.name + " · Admin";
+  let timer;
+  function debounced() { clearTimeout(timer); timer = setTimeout(() => load(1), 300); }
+  function tone(a) { return a.includes("failed") || a.includes("deactivated") || a.includes("purged") || a.includes("overridden") ? "pill-high" : a.startsWith("login") ? "pill-neutral" : "pill-low"; }
+  async function load(page) {
+    const r = await Api.adminAudit({ action: document.getElementById("actionFilter").value, q: document.getElementById("actor").value.trim(), page: page || 1, page_size: 25 });
+    const body = document.getElementById("auditBody");
+    if (!r.items.length) body.innerHTML = `<tr><td colspan="6" class="empty-state">No matching entries.</td></tr>`;
+    else body.innerHTML = r.items.map(e => {
+      const detail = Object.entries(e.detail || {}).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ");
+      return `<tr>
+        <td class="hint" style="white-space:nowrap;">${new Date(e.created_at).toLocaleString()}</td>
+        <td>${escapeText(e.actor)}<br><span class="hint">${escapeText(e.actor_role)}</span></td>
+        <td><span class="pill ${tone(e.action)}">${escapeText(e.action)}</span></td>
+        <td class="hint">${escapeText(e.target_type)} ${escapeText(e.target_id)}</td>
+        <td class="hint" style="max-width:340px; word-break:break-word;">${escapeText(detail)}</td>
+        <td class="hint">${escapeText(e.ip)}</td></tr>`;
+    }).join("");
+    renderPager("pager", r.page, r.pages, r.total, load);
+  }
+  load(1);
+</script>
+</body></html>

@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Create Exam — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar">
+    <div class="wordmark"><div class="wordmark-mark" data-icon="brain"></div>COGN<span>IQ</span></div>
+    <div class="tagline">Teacher portal</div>
+    <a class="nav-link" href="/teacher/dashboard.html" data-icon="grid">My exams</a>
+    <a class="nav-link" href="/teacher/courses.html" data-icon="users">Courses</a>
+    <a class="nav-link active" href="/teacher/create-exam.html" data-icon="plus">Create exam</a>
+    <div class="nav-spacer"></div>
+    <div class="user-chip" id="userChip"></div>
+    <button class="logout-btn" onclick="Api.clearSession(); window.location.href='/index.html';" data-icon="logout">Log out</button>
+  </nav>
+
+  <main class="main">
+    <div class="page-hero"><div><h1>Create exam</h1><p>Set the window, thresholds, and questions. Everything can be edited from the exam later.</p></div></div>
+
+    <div class="panel">
+      <label>Title</label>
+      <input type="text" id="examTitle" placeholder="e.g. Data Structures Mid-Sem">
+      <label>Description</label>
+      <textarea id="examDesc" rows="2" placeholder="Optional context shown to students"></textarea>
+      <label>Course <span class="hint">(optional — leave blank to make this exam visible to every student)</span></label>
+      <select id="examCourse"><option value="">No course — open to all students</option></select>
+      <div class="stat-grid" style="margin-top:14px;">
+        <div>
+          <label>Duration (minutes)</label>
+          <input type="number" id="examDuration" value="60">
+        </div>
+        <div>
+          <label>Starts</label>
+          <input type="datetime-local" id="examStart">
+        </div>
+        <div>
+          <label>Ends</label>
+          <input type="datetime-local" id="examEnd">
+        </div>
+      </div>
+      <div class="flex-row" style="margin-top:16px; flex-wrap:wrap; gap:20px;">
+        <label class="flex-row" style="margin:0;"><input type="checkbox" id="shuffleQuestions" style="width:auto;"> <span style="color:var(--text);">Shuffle question order per student</span></label>
+        <label class="flex-row" style="margin:0;"><input type="checkbox" id="isPractice" style="width:auto;"> <span style="color:var(--text);">Practice mode (scored, but no academic weight)</span></label>
+      </div>
+      <div style="max-width:260px;">
+        <label>Telemetry retention (days)</label>
+        <input type="number" id="retentionDays" value="30">
+        <div class="hint">Raw behavioural data is auto-purged this long after the exam ends. Scores are kept.</div>
+      </div>
+
+      <div class="stat-grid" style="margin-top:14px;">
+        <div>
+          <label>Borderline low threshold</label>
+          <input type="number" id="borderlineLow" value="30">
+          <div class="hint">Dependency scores below this = no flag</div>
+        </div>
+        <div>
+          <label>Borderline high threshold</label>
+          <input type="number" id="borderlineHigh" value="70">
+          <div class="hint">Scores above this = high-risk flag</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="langStatusPanel" style="display:none;">
+      <div class="flex-row" style="margin-bottom:4px;">
+        <span data-icon="code"></span>
+        <strong style="font-size:0.9rem;">Code execution on this server</strong>
+      </div>
+      <div id="langStatusList" class="hint"></div>
+    </div>
+
+    <div class="panel panel-hero">
+      <div class="flex-between">
+        <h2 style="display:flex; align-items:center; gap:8px; margin-bottom:0;"><span data-icon="bookOpen"></span>Question bank</h2>
+        <div class="flex-row">
+          <a class="btn btn-small" href="#" onclick="downloadTemplate(); return false;"><span data-icon="download"></span>CSV template</a>
+          <label class="btn btn-small" style="cursor:pointer; margin:0;">
+            <span data-icon="plus"></span>Import CSV
+            <input type="file" accept=".csv" id="csvImportInput" style="display:none;" onchange="handleCsvImport(this.files[0])">
+          </label>
+          <button class="btn-small btn-violet" onclick="toggleBank()" id="bankToggleBtn"><span data-icon="sparkles"></span>Browse bank</button>
+        </div>
+      </div>
+      <p style="margin:6px 0 0;">Pre-authored questions with real reference answers and test cases across Data Structures, OOP, DBMS, Operating Systems, Networks, and Python — add them to this exam in one click instead of writing every question from scratch. Bulk-add your own via CSV using the template.</p>
+      <div id="importResult" class="hint" style="margin-top:8px;"></div>
+
+      <div id="bankPanel" style="display:none; margin-top:16px;">
+        <div class="flex-row" style="flex-wrap:wrap; margin-bottom:14px;">
+          <select id="bankTopicFilter" style="width:auto;" onchange="loadBankItems()"><option value="">All topics</option></select>
+          <select id="bankTypeFilter" style="width:auto;" onchange="loadBankItems()">
+            <option value="">All types</option>
+            <option value="mcq">MCQ</option>
+            <option value="subjective">Subjective</option>
+            <option value="coding">Coding</option>
+          </select>
+          <select id="bankDifficultyFilter" style="width:auto;" onchange="loadBankItems()">
+            <option value="">Any difficulty</option>
+            <option value="easy">Easy</option>
+            <option value="medium">Medium</option>
+            <option value="hard">Hard</option>
+          </select>
+          <input type="text" id="bankSearch" placeholder="Search prompts…" style="width:auto; flex:1; min-width:160px;" oninput="debouncedBankSearch()">
+        </div>
+        <div id="bankItemsList"></div>
+      </div>
+    </div>
+
+    <div class="flex-between">
+      <h2>Questions</h2>
+      <p class="hint" style="margin:0;">Or build your own from scratch:</p>
+      <div class="flex-row">
+        <button class="btn-small" onclick="addQuestion('mcq')"><span data-icon="checkCircle"></span>MCQ</button>
+        <button class="btn-small" onclick="addQuestion('subjective')"><span data-icon="fileText"></span>Subjective</button>
+        <button class="btn-small" onclick="addQuestion('coding')"><span data-icon="code"></span>Coding</button>
+      </div>
+    </div>
+
+    <div id="questionsList"></div>
+
+    <button class="btn-primary" style="margin-top:10px;" onclick="createExam()"><span data-icon="checkCircle"></span>Create exam</button>
+    <div class="error-msg" id="createError"></div>
+    <div class="success-msg" id="createSuccess"></div>
+  </main>
+</div>
+
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  const user = Api.requireRole("teacher");
+  if (user) document.getElementById("userChip").textContent = user.name + " · Teacher";
+
+  let questionCount = 0;
+  const questions = {}; // id -> type
+
+  const LANGUAGE_OPTIONS = [
+    { key: "python", label: "Python 3" },
+    { key: "javascript", label: "JavaScript (Node)" },
+    { key: "c", label: "C (gcc)" },
+    { key: "cpp", label: "C++ (g++)" },
+    { key: "java", label: "Java" },
+  ];
+
+  function addQuestion(type, prefill) {
+    prefill = prefill || {};
+    const id = "q" + (++questionCount);
+    questions[id] = type;
+    const wrap = document.createElement("div");
+    wrap.className = "panel";
+    wrap.id = id;
+
+    let bodyHtml = "";
+    if (type === "mcq") {
+      const optionsText = (prefill.options || []).join("\n");
+      bodyHtml = `
+        <label>Options (one per line)</label>
+        <textarea class="opt-options" rows="4" placeholder="Option A&#10;Option B&#10;Option C&#10;Option D">${optionsText}</textarea>
+        <label>Correct option (0-indexed)</label>
+        <input type="number" class="opt-correct" value="${prefill.correct_option_index ?? 0}">
+      `;
+    } else if (type === "subjective") {
+      const refsText = (prefill.reference_answers || []).join("\n");
+      bodyHtml = `
+        <label>Acceptable reference answers (one per line — semantic matching accepts any close paraphrase of these)</label>
+        <textarea class="opt-refs" rows="4" placeholder="Reference answer 1&#10;Reference answer 2 (alternate phrasing)">${refsText}</textarea>
+      `;
+    } else if (type === "coding") {
+      const lang = prefill.language || "python";
+      const langOpts = LANGUAGE_OPTIONS.map(l => `<option value="${l.key}" ${l.key === lang ? "selected" : ""}>${l.label}</option>`).join("");
+      const testsText = prefill.test_cases ? JSON.stringify(prefill.test_cases) : '[{"input": "5", "expected_output": "120"}]';
+      bodyHtml = `
+        <label>Starter code shown to student</label>
+        <textarea class="opt-starter code-editor" rows="3">${prefill.starter_code || ""}</textarea>
+        <label>Language</label>
+        <select class="opt-lang">${langOpts}</select>
+        <div class="hint">Only languages installed on the server that runs this exam will actually execute — check the panel above.</div>
+        <label>Test cases — JSON list of {"input": "...", "expected_output": "..."}</label>
+        <textarea class="opt-tests" rows="4">${testsText}</textarea>
+      `;
+    }
+
+    wrap.innerHTML = `
+      <div class="flex-between">
+        <h3>${type.toUpperCase()} question ${prefill.fromBank ? '<span class="pill pill-low" style="margin-left:8px;">from bank</span>' : ''}</h3>
+        <button class="btn-small btn-danger" onclick="document.getElementById('${id}').remove(); delete questions['${id}'];">${icon("trash")}Remove</button>
+      </div>
+      <label>Prompt</label>
+      <textarea class="opt-prompt" rows="2" placeholder="Question text">${prefill.prompt || ""}</textarea>
+      <label>Marks</label>
+      <input type="number" class="opt-marks" value="${prefill.marks || (type === 'coding' ? 8 : type === 'subjective' ? 5 : 2)}">
+      ${bodyHtml}
+    `;
+    document.getElementById("questionsList").appendChild(wrap);
+    applyIcons(wrap);
+  }
+
+  // seed with one MCQ so the form isn't empty
+  addQuestion("mcq");
+
+  (async function loadCourseOptions() {
+    try {
+      const courses = await Api.listCourses();
+      const sel = document.getElementById("examCourse");
+      courses.forEach(c => {
+        const opt = document.createElement("option");
+        opt.value = c.id;
+        opt.textContent = `${c.name} (${c.code}) — ${c.student_count} enrolled`;
+        sel.appendChild(opt);
+      });
+    } catch (e) { /* course list is optional, fail quietly */ }
+  })();
+
+  (async function loadLangStatus() {
+    try {
+      const { languages } = await Api.listLanguagesStatus();
+      const panel = document.getElementById("langStatusPanel");
+      const list = document.getElementById("langStatusList");
+      panel.style.display = "block";
+      list.innerHTML = languages.map(l =>
+        `<span class="pill ${l.available ? 'pill-low' : 'pill-neutral'}" style="margin-right:6px; margin-bottom:4px;">
+          ${l.available ? icon("checkCircle") : icon("alertTriangle")} ${l.label}${l.available ? "" : " (not installed)"}
+        </span>`
+      ).join("");
+      const missing = languages.filter(l => !l.available);
+      if (missing.length) {
+        list.innerHTML += `<div style="margin-top:8px;">Students taking coding questions on this exam will only be able to run ${languages.filter(l=>l.available).map(l=>l.label).join(", ") || "no languages"}. Install the missing toolchain(s) on the server machine to enable the rest.</div>`;
+      }
+      applyIcons(panel);
+    } catch (e) { /* status panel is a nice-to-have, fail quietly */ }
+  })();
+
+  // ---------------- Question bank ----------------
+  let bankOpen = false;
+  let bankSearchTimer = null;
+
+  function downloadTemplate() {
+    downloadCsv(Api.bankImportTemplateUrl(), "cogniq_bank_import_template.csv");
+  }
+
+  async function handleCsvImport(file) {
+    if (!file) return;
+    const resultEl = document.getElementById("importResult");
+    resultEl.innerHTML = `Importing…`;
+    try {
+      const r = await Api.bankImport(file);
+      let msg = `<span style="color:var(--success);">${r.added} question(s) added to the bank.</span>`;
+      if (r.errors && r.errors.length) {
+        msg += `<br><span style="color:var(--warn);">${r.errors.length} row(s) skipped:</span>`;
+        msg += r.errors.map(e => `<br>&nbsp;&nbsp;Row ${e.row}: ${e.error}`).join("");
+      }
+      resultEl.innerHTML = msg;
+      document.getElementById("csvImportInput").value = "";
+      // Refresh the bank browser if it's open so the new items show up immediately.
+      if (bankOpen) { await loadBankTopics(); await loadBankItems(); }
+    } catch (e) {
+      resultEl.innerHTML = `<span style="color:var(--danger);">${e.message}</span>`;
+    }
+  }
+
+  async function toggleBank() {
+    bankOpen = !bankOpen;
+    document.getElementById("bankPanel").style.display = bankOpen ? "block" : "none";
+    if (bankOpen) {
+      await loadBankTopics();
+      await loadBankItems();
+    }
+  }
+
+  async function loadBankTopics() {
+    const sel = document.getElementById("bankTopicFilter");
+    if (sel.dataset.loaded) return;
+    try {
+      const { topics } = await Api.bankTopics();
+      topics.forEach(t => {
+        const opt = document.createElement("option");
+        opt.value = t.topic;
+        opt.textContent = `${t.topic} (${t.count})`;
+        sel.appendChild(opt);
+      });
+      sel.dataset.loaded = "1";
+    } catch (e) { /* filter still works without topic list */ }
+  }
+
+  function debouncedBankSearch() {
+    clearTimeout(bankSearchTimer);
+    bankSearchTimer = setTimeout(loadBankItems, 350);
+  }
+
+  async function loadBankItems() {
+    const list = document.getElementById("bankItemsList");
+    list.innerHTML = `<div class="hint">Loading…</div>`;
+    try {
+      const items = await Api.bankBrowse({
+        topic: document.getElementById("bankTopicFilter").value,
+        type: document.getElementById("bankTypeFilter").value,
+        difficulty: document.getElementById("bankDifficultyFilter").value,
+        search: document.getElementById("bankSearch").value.trim(),
+      });
+      if (!items.length) {
+        list.innerHTML = `<div class="empty-state">No bank items match these filters.</div>`;
+        return;
+      }
+      list.innerHTML = items.map((item, i) => `
+        <div class="panel" style="margin-bottom:10px; padding:14px 16px;">
+          <div class="flex-between">
+            <div style="flex:1; min-width:0;">
+              <div class="flex-row" style="margin-bottom:4px; flex-wrap:wrap;">
+                <span class="pill pill-neutral">${item.topic}</span>
+                <span class="pill ${item.type === 'coding' ? 'pill-borderline' : item.type === 'subjective' ? 'pill-low' : 'pill-neutral'}">${item.type}</span>
+                <span class="hint">${item.difficulty} · ${item.suggested_marks} marks suggested</span>
+              </div>
+              <div style="font-size:0.88rem;">${item.prompt}</div>
+            </div>
+            <button class="btn-small btn-primary" onclick='addBankItemToExam(${JSON.stringify(item).replace(/'/g, "&apos;")})'>${icon("plus")}Add to exam</button>
+          </div>
+        </div>`).join("");
+      applyIcons(list);
+    } catch (e) {
+      list.innerHTML = `<div class="error-msg">${e.message}</div>`;
+    }
+  }
+
+  function addBankItemToExam(item) {
+    addQuestion(item.type, {
+      prompt: item.prompt,
+      marks: item.suggested_marks,
+      options: item.options,
+      correct_option_index: item.correct_option_index,
+      reference_answers: item.reference_answers,
+      starter_code: item.starter_code,
+      language: item.language,
+      test_cases: item.test_cases,
+      fromBank: true,
+    });
+    // Scroll the newly-added question into view so the teacher sees it land.
+    const list = document.getElementById("questionsList");
+    if (list.lastElementChild) list.lastElementChild.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  async function createExam() {
+    const errEl = document.getElementById("createError");
+    const okEl = document.getElementById("createSuccess");
+    errEl.textContent = ""; okEl.textContent = "";
+    // Wrapped so ANY unexpected error ends in a visible message instead of the
+    // button silently doing nothing (the worst failure mode for a teacher).
+    try {
+      await createExamInner(errEl, okEl);
+    } catch (e) {
+      console.error("Unexpected error creating exam:", e);
+      errEl.textContent = "Something went wrong creating the exam: " + e.message +
+        ". Nothing was saved - check the browser console (F12), or try again.";
+    }
+  }
+
+  async function createExamInner(errEl, okEl) {
+    const start = document.getElementById("examStart").value;
+    const end = document.getElementById("examEnd").value;
+    if (!document.getElementById("examTitle").value.trim() || !start || !end) {
+      errEl.textContent = "Title, start time, and end time are required.";
+      return;
+    }
+
+    // Parse defensively: new Date(garbage).toISOString() throws a RangeError,
+    // and an uncaught throw here used to kill the function with no feedback.
+    let startISO, endISO;
+    const startDate = new Date(start), endDate = new Date(end);
+    if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
+      errEl.textContent = "Could not read the start/end date-time. Please re-pick them.";
+      return;
+    }
+    if (endDate <= startDate) {
+      errEl.textContent = "End time must be after start time.";
+      return;
+    }
+    startISO = startDate.toISOString();
+    endISO = endDate.toISOString();
+
+    const questionPayloads = [];
+    let order = 1;
+    for (const id of Object.keys(questions)) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      const type = questions[id];
+      const prompt = el.querySelector(".opt-prompt").value.trim();
+      const marks = parseFloat(el.querySelector(".opt-marks").value) || 1;
+      if (!prompt) continue;
+
+      const q = { type, prompt, marks, order_index: order++ };
+
+      if (type === "mcq") {
+        q.options = el.querySelector(".opt-options").value.split("\n").map(s => s.trim()).filter(Boolean);
+        q.correct_option_index = parseInt(el.querySelector(".opt-correct").value) || 0;
+      } else if (type === "subjective") {
+        q.reference_answers = el.querySelector(".opt-refs").value.split("\n").map(s => s.trim()).filter(Boolean);
+      } else if (type === "coding") {
+        q.starter_code = el.querySelector(".opt-starter").value;
+        q.language = el.querySelector(".opt-lang").value;
+        try {
+          q.test_cases = JSON.parse(el.querySelector(".opt-tests").value);
+        } catch (e) {
+          errEl.textContent = `Invalid test-case JSON in question ${order - 1}`;
+          return;
+        }
+      }
+      questionPayloads.push(q);
+    }
+
+    if (questionPayloads.length === 0) {
+      errEl.textContent = "Add at least one question.";
+      return;
+    }
+
+    const payload = {
+      title: document.getElementById("examTitle").value.trim(),
+      description: document.getElementById("examDesc").value.trim(),
+      course_id: document.getElementById("examCourse").value ? parseInt(document.getElementById("examCourse").value) : null,
+      duration_minutes: parseInt(document.getElementById("examDuration").value) || 60,
+      start_time: startISO,
+      end_time: endISO,
+      borderline_low: parseFloat(document.getElementById("borderlineLow").value) || 30,
+      borderline_high: parseFloat(document.getElementById("borderlineHigh").value) || 70,
+      shuffle_questions: document.getElementById("shuffleQuestions").checked,
+      is_practice: document.getElementById("isPractice").checked,
+      telemetry_retention_days: parseInt(document.getElementById("retentionDays").value) || 30,
+      questions: questionPayloads,
+    };
+
+    try {
+      await Api.createExam(payload);
+      okEl.textContent = "Exam created! Redirecting…";
+      setTimeout(() => window.location.href = "/teacher/dashboard.html", 900);
+    } catch (e) {
+      errEl.textContent = e.message;
+    }
+  }
+</script>
+</body>
+</html>

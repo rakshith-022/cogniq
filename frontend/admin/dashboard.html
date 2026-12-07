@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Admin — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar" id="sidebar"></nav>
+
+  <main class="main">
+    <div class="page-hero"><div><h1>Platform overview</h1><p>Usage across every exam, teacher, and student on this instance.</p></div></div>
+    <div class="stat-grid" id="statGrid"></div>
+
+    <div class="panel panel-spine spine-borderline" style="margin-top:20px;">
+      <h2 style="margin-bottom:4px; display:flex; align-items:center; gap:8px;"><span data-icon="scale"></span>Calibration check</h2>
+      <p style="font-size:0.88rem; margin:0;">The number below is the most useful signal for judging whether
+      your thresholds are set sensibly. If teachers keep clearing flagged students as genuine, the system is
+      flagging too aggressively and the thresholds should move.</p>
+      <div id="calibration" style="margin-top:12px;"></div>
+    </div>
+
+    <h2 style="margin-top:28px; display:flex; align-items:center; gap:8px;"><span data-icon="users"></span>Accessibility accommodations</h2>
+    <p class="hint">Students with an accommodation are exempt from behavioural scoring. Assistive input
+    (dictation, screen readers, switch access) produces low-keystroke, paste-heavy telemetry that is
+    indistinguishable from the patterns the scorer flags — scoring it anyway would penalise a disability.</p>
+    <div class="panel" style="padding:0; overflow-x:auto;">
+      <table>
+        <thead><tr><th>Student</th><th>Accommodation</th><th>Extra time</th><th>Note</th><th></th></tr></thead>
+        <tbody id="studentBody"></tbody>
+      </table>
+    </div>
+
+    <h2 style="margin-top:28px; display:flex; align-items:center; gap:8px;"><span data-icon="lock"></span>Data retention</h2>
+    <p class="hint">Raw telemetry is the most privacy-sensitive data here. Once an exam's review window has
+    closed it has no continuing purpose, so it gets purged. Dependency scores and their breakdowns are kept —
+    those are the audit record of a decision that may need defending later.</p>
+    <div class="panel">
+      <div id="retentionInfo" class="hint">Loading…</div>
+      <div class="flex-row" style="margin-top:12px;">
+        <button class="btn-small" onclick="loadRetention()"><span data-icon="eye"></span>Refresh preview</button>
+        <button class="btn-small btn-danger" onclick="doPurge()"><span data-icon="trash"></span>Purge expired telemetry</button>
+      </div>
+      <div id="purgeResult"></div>
+    </div>
+  </main>
+</div>
+
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  renderAdminSidebar("overview");
+  const user = Api.requireRole("admin");
+  if (user) document.getElementById("userChip").textContent = user.name + " · Admin";
+
+  async function loadStats() {
+    const s = await Api.adminStats();
+    document.getElementById("statGrid").innerHTML = `
+      <div class="stat-box"><div class="stat-box-icon">${icon("users")}</div><div class="stat-value">${s.users.total}</div><div class="stat-label">Users</div></div>
+      <div class="stat-box"><div class="stat-box-icon violet">${icon("bookOpen")}</div><div class="stat-value">${s.users.students}</div><div class="stat-label">Students</div></div>
+      <div class="stat-box"><div class="stat-box-icon">${icon("award")}</div><div class="stat-value">${s.users.teachers}</div><div class="stat-label">Teachers</div></div>
+      <div class="stat-box"><div class="stat-box-icon">${icon("fileText")}</div><div class="stat-value">${s.exams}</div><div class="stat-label">Exams</div></div>
+      <div class="stat-box"><div class="stat-box-icon violet">${icon("checkCircle")}</div><div class="stat-value">${s.submissions}</div><div class="stat-label">Submissions</div></div>
+      <div class="stat-box"><div class="stat-box-icon">${icon("fingerprint")}</div><div class="stat-value">${s.average_dependency}</div><div class="stat-label">Avg dependency</div></div>
+      <div class="stat-box"><div class="stat-box-icon warn">${icon("eye")}</div><div class="stat-value" style="color:var(--warn)">${s.bands.borderline || 0}</div><div class="stat-label">Borderline</div></div>
+      <div class="stat-box"><div class="stat-box-icon danger">${icon("alertTriangle")}</div><div class="stat-value" style="color:var(--danger)">${s.bands.high || 0}</div><div class="stat-label">High risk</div></div>
+      <div class="stat-box"><div class="stat-box-icon" style="background:rgba(79,209,197,0.12); color:var(--accent);">${icon("eye")}</div><div class="stat-value" style="color:${(s.live_exams||0)>0?'var(--success)':'var(--text)'};">${s.live_exams || 0}</div><div class="stat-label">Live now</div></div>
+      <div class="stat-box"><div class="stat-box-icon">${icon("clock")}</div><div class="stat-value">${s.exams_this_week || 0}</div><div class="stat-label">Exams this week</div></div>
+      <div class="stat-box"><div class="stat-box-icon violet">${icon("chart")}</div><div class="stat-value">${s.submissions_today || 0}</div><div class="stat-label">Submissions today</div></div>
+    `;
+    applyIcons();
+
+    const flaggedTotal = (s.bands.borderline || 0) + (s.bands.high || 0);
+    const cleared = s.flagged_but_cleared_by_teacher;
+    const rate = flaggedTotal ? Math.round(100 * cleared / flaggedTotal) : 0;
+    document.getElementById("calibration").innerHTML = `
+      <div class="flex-row">
+        <div class="stat-box" style="flex:1;">
+          <div class="stat-value" style="color:${rate > 60 ? 'var(--danger)' : rate > 35 ? 'var(--warn)' : 'var(--success)'}">${rate}%</div>
+          <div class="stat-label">of flagged submissions were cleared as genuine by a teacher</div>
+        </div>
+        <div class="stat-box" style="flex:1;">
+          <div class="stat-value">${s.verdicts.genuine || 0} / ${s.verdicts.ai_assisted || 0} / ${s.verdicts.inconclusive || 0}</div>
+          <div class="stat-label">verdicts: genuine / AI-assisted / inconclusive</div>
+        </div>
+      </div>
+      <div class="hint" style="margin-top:8px;">
+        ${flaggedTotal === 0 ? "No flagged submissions yet — this fills in once exams have been reviewed."
+          : rate > 60 ? "A high clear-rate suggests the thresholds are too sensitive. Consider raising borderline_low."
+          : rate > 35 ? "A moderate clear-rate is normal — borderline cases are meant to be ambiguous."
+          : "Most flags are being upheld, suggesting the thresholds are reasonably calibrated."}
+      </div>`;
+  }
+
+  async function loadStudents() {
+    const users = (await Api.adminUsers({ role: "student", page_size: 100 })).items;
+    const body = document.getElementById("studentBody");
+    if (!users.length) {
+      body.innerHTML = `<tr><td colspan="5" class="empty-state">No students registered yet.</td></tr>`;
+      return;
+    }
+    body.innerHTML = users.map(u => `
+      <tr>
+        <td><strong>${u.name}</strong><br><span class="hint">${u.email}</span></td>
+        <td>${u.has_accommodation ? '<span class="pill pill-low">active</span>' : '<span class="hint">none</span>'}</td>
+        <td>${u.time_multiplier > 1 ? `+${Math.round((u.time_multiplier - 1) * 100)}%` : '<span class="hint">—</span>'}</td>
+        <td><span class="hint">${u.accommodation_note || '—'}</span></td>
+        <td><button class="btn-small" onclick="editAccommodation(${u.id}, '${u.name.replace(/'/g,"")}', ${u.has_accommodation}, ${u.time_multiplier})">${icon("sliders")}${u.has_accommodation ? "Edit" : "Grant"}</button></td>
+      </tr>`).join("");
+    applyIcons();
+  }
+
+  async function editAccommodation(userId, name, current, multiplier) {
+    const grant = confirm(`${current ? "Keep" : "Grant"} an accommodation for ${name}?\n\nOK = accommodation active (exempt from behavioural scoring)\nCancel = remove it`);
+    let note = "", mult = 1.0;
+    if (grant) {
+      note = prompt("Reason / approving body (required — this is an audit record):", "") || "";
+      if (!note.trim()) { alert("A note is required when granting an accommodation."); return; }
+      const m = prompt("Extra time multiplier (1.0 = none, 1.25 = +25%, max 3.0):", String(multiplier || 1.0));
+      mult = parseFloat(m);
+      if (isNaN(mult) || mult < 1 || mult > 3) { alert("Multiplier must be between 1.0 and 3.0."); return; }
+    }
+    try {
+      await Api.setAccommodation(userId, { has_accommodation: grant, note, time_multiplier: mult });
+      await loadStudents(); await loadStats();
+    } catch (e) { alert("Failed: " + e.message); }
+  }
+
+  async function loadRetention() {
+    const r = await Api.retentionPreview();
+    const el = document.getElementById("retentionInfo");
+    if (!r.exams_due.length) {
+      el.innerHTML = `No exams have passed their retention window yet. Nothing would be deleted.`;
+      return;
+    }
+    el.innerHTML = `<strong style="color:var(--warn);">${r.total_events} telemetry events</strong> across ${r.exams_due.length} exam(s) are past retention:<br>`
+      + r.exams_due.map(e => `&nbsp;&nbsp;• ${e.exam_title} — ended ${fmtDate(e.ended)}, ${e.retention_days}d policy, ${e.events_to_delete} events`).join("<br>");
+  }
+
+  async function doPurge() {
+    if (!confirm("Permanently delete raw telemetry for all exams past their retention window?\n\nDependency scores and breakdowns are kept. This cannot be undone.")) return;
+    try {
+      const r = await Api.retentionPurge();
+      document.getElementById("purgeResult").innerHTML =
+        `<div class="success-msg">Purged ${r.events_deleted} events across ${r.submissions_purged} submissions.</div>`;
+      await loadRetention(); await loadStats();
+    } catch (e) {
+      document.getElementById("purgeResult").innerHTML = `<div class="error-msg">${e.message}</div>`;
+    }
+  }
+
+  loadStats(); loadStudents(); loadRetention();
+</script>
+</body>
+</html>

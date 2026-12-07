@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>System — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar" id="sidebar"></nav>
+  <main class="main">
+    <div class="page-hero"><div><h1>System health</h1><p>What this instance is running on, how it is configured, and whether anything needs attention before real use.</p></div>
+      <span class="pill pill-neutral" id="refreshed">loading…</span></div>
+    <div id="warnings"></div>
+    <div class="stat-grid" id="counts" style="margin-bottom:18px;"></div>
+    <div class="stat-grid">
+      <div class="panel"><h2>Runtime</h2><div id="runtime"></div></div>
+      <div class="panel"><h2>Database</h2><div id="database"></div></div>
+      <div class="panel"><h2>Code execution</h2><div id="exec"></div></div>
+      <div class="panel"><h2>Security</h2><div id="security"></div></div>
+    </div>
+  </main>
+</div>
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  renderAdminSidebar("system");
+  const me = Api.requireRole("admin");
+  if (me) document.getElementById("userChip").textContent = me.name + " · Admin";
+  const row = (k, v) => `<div class="flex-between" style="padding:6px 0; border-bottom:1px solid var(--border-soft);"><span class="hint" style="margin:0;">${k}</span><span style="font-size:0.88rem;">${v}</span></div>`;
+  function uptime(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + "d " : "") + (h ? h + "h " : "") + m + "m"; }
+  async function load() {
+    try {
+      const s = await Api.adminSystem();
+      const warn = [];
+      if (s.security.secret_key_is_default) warn.push("This instance is using the built-in development <code>SECRET_KEY</code>. Anyone who knows it can forge login tokens — set your own before real use.");
+      if (s.security.teacher_self_registration) warn.push("Anyone can currently register a <em>teacher</em> account from the login page. For a real deployment set <code>ALLOW_TEACHER_SELF_REGISTRATION=false</code> and create teachers from the Users page.");
+      if (s.database.dialect === "sqlite" && s.environment === "production") warn.push("Running SQLite in production. Fine for one department; switch to PostgreSQL via <code>DATABASE_URL</code> for heavier concurrent load.");
+      document.getElementById("warnings").innerHTML = warn.map(w => `<div class="panel panel-spine spine-borderline"><div class="flex-row">${icon("alertTriangle")}<span style="font-size:0.9rem;">${w}</span></div></div>`).join("");
+      const c = s.counts;
+      document.getElementById("counts").innerHTML = [["users", "Users", c.users], ["fileText", "Exams", c.exams], ["send", "Submissions", c.submissions], ["play", "In progress now", c.in_progress], ["fingerprint", "Telemetry events", c.telemetry_events], ["clock", "Audit entries", c.audit_entries]]
+        .map(([i, l, v]) => `<div class="stat-box"><div class="stat-box-icon">${icon(i)}</div><div class="stat-value">${v.toLocaleString()}</div><div class="stat-label">${l}</div></div>`).join("");
+      document.getElementById("runtime").innerHTML = row("Version", s.version) + row("Environment", s.environment) + row("Python", s.python) + row("Uptime", uptime(s.uptime_seconds)) + row("Semantic grading", s.semantic_grading_backend === "sentence-embeddings" ? "sentence embeddings" : "TF-IDF");
+      document.getElementById("database").innerHTML = row("Engine", s.database.dialect) + (s.database.connection_pool ? row("Pool", `${s.database.connection_pool.size} + ${s.database.connection_pool.max_overflow} overflow`) : "") + `<p class="hint">${escapeText(s.database.note)}</p>`;
+      document.getElementById("exec").innerHTML = row("Max simultaneous runs", s.code_execution.max_concurrent_runs) +
+        `<div style="margin-top:8px;">${s.code_execution.languages.map(l => `<span class="pill ${l.available ? "pill-low" : "pill-neutral"}" style="margin:0 6px 6px 0;">${l.label}${l.available ? "" : " — not installed"}</span>`).join("")}</div>`;
+      document.getElementById("security").innerHTML = row("Min password length", s.security.min_password_length) + row("Lock out after", `${s.security.login_max_attempts} failed logins`) + row("Lockout length", Math.round(s.security.lockout_seconds / 60) + " min") + row("Teacher self-registration", s.security.teacher_self_registration ? "allowed" : "admin-only");
+      document.getElementById("refreshed").textContent = "updated " + new Date().toLocaleTimeString();
+      applyIcons();
+    } catch (e) { document.getElementById("refreshed").textContent = "error: " + e.message; }
+  }
+  load(); setInterval(load, 10000);
+</script>
+</body></html>

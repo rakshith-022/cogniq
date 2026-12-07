@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Users — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar" id="sidebar"></nav>
+  <main class="main">
+    <div class="page-hero">
+      <div><h1>Users</h1><p>Create accounts, import a whole class from a spreadsheet, reset passwords, and control access.</p></div>
+      <div class="flex-row">
+        <button class="btn" onclick="downloadTemplate()"><span data-icon="download"></span>CSV template</button>
+        <label class="btn" style="cursor:pointer; margin:0;"><span data-icon="plus"></span>Import CSV
+          <input type="file" accept=".csv" id="importInput" style="display:none;" onchange="importCsv(this.files[0])"></label>
+        <button class="btn btn-primary" onclick="toggleAdd()"><span data-icon="plus"></span>Add user</button>
+      </div>
+    </div>
+
+    <div id="notice"></div>
+
+    <div class="panel panel-hero" id="addPanel" style="display:none;">
+      <h2>New account</h2>
+      <div class="stat-grid">
+        <div><label>Full name</label><input type="text" id="newName"></div>
+        <div><label>Email</label><input type="email" id="newEmail"></div>
+        <div><label>Role</label><select id="newRole"><option value="student">Student</option><option value="teacher">Teacher</option><option value="admin">Admin</option></select></div>
+        <div><label>Password <span class="hint">(blank = generate)</span></label><input type="text" id="newPassword" autocomplete="off"></div>
+      </div>
+      <button class="btn-primary" style="margin-top:14px;" onclick="createUser()"><span data-icon="checkCircle"></span>Create account</button>
+      <div class="error-msg" id="addError"></div>
+    </div>
+
+    <div class="panel">
+      <div class="flex-row" style="margin-bottom:12px; flex-wrap:wrap;">
+        <input type="text" id="search" placeholder="Search name or email…" style="flex:1; min-width:200px;" oninput="debounced()">
+        <select id="roleFilter" style="width:auto;" onchange="load(1)">
+          <option value="">All roles</option><option value="student">Students</option><option value="teacher">Teachers</option><option value="admin">Admins</option>
+        </select>
+      </div>
+      <div style="overflow-x:auto;">
+        <table><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Created</th><th style="text-align:right;">Actions</th></tr></thead>
+        <tbody id="usersBody"></tbody></table>
+      </div>
+      <div id="pager"></div>
+    </div>
+  </main>
+</div>
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  renderAdminSidebar("users");
+  const me = Api.requireRole("admin");
+  if (me) document.getElementById("userChip").textContent = me.name + " · Admin";
+  let timer, lastCreds = [];
+
+  function debounced() { clearTimeout(timer); timer = setTimeout(() => load(1), 300); }
+  function toggleAdd() { const p = document.getElementById("addPanel"); p.style.display = p.style.display === "block" ? "none" : "block"; }
+
+  function notice(html, kind) {
+    document.getElementById("notice").innerHTML = `<div class="panel panel-spine spine-${kind || "borderline"}">${html}</div>`;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  function secretBox(title, who, pw) {
+    notice(`<strong>${escapeText(title)}</strong>
+      <p style="margin:6px 0;">Give this temporary password to <strong>${escapeText(who)}</strong>. It is shown <u>once</u> and is not stored in readable form.</p>
+      <div class="flex-row"><code id="secretPw" style="font-size:1.05rem; padding:6px 10px;">${escapeText(pw)}</code>
+      <button class="btn-small" onclick="navigator.clipboard.writeText(document.getElementById('secretPw').textContent); this.textContent='Copied'">Copy</button></div>`);
+  }
+
+  async function load(page) {
+    page = page || 1;
+    const r = await Api.adminUsers({ q: document.getElementById("search").value.trim(), role: document.getElementById("roleFilter").value, page, page_size: 15 });
+    const body = document.getElementById("usersBody");
+    if (!r.items.length) body.innerHTML = `<tr><td colspan="5" class="empty-state">No users match.</td></tr>`;
+    else body.innerHTML = r.items.map(u => {
+      const self = u.id === me.id;
+      return `<tr>
+        <td><strong>${escapeText(u.name)}</strong>${u.has_accommodation ? ' <span class="pill pill-neutral" title="Accessibility accommodation">accommodation</span>' : ""}<br><span class="hint">${escapeText(u.email)}</span></td>
+        <td><select style="width:auto; padding:5px 8px;" ${self ? "disabled" : ""} onchange="setRole(${u.id}, this.value)">
+          ${["student", "teacher", "admin"].map(x => `<option value="${x}" ${u.role === x ? "selected" : ""}>${x}</option>`).join("")}</select></td>
+        <td><span class="pill ${u.is_active ? "pill-low" : "pill-high"}">${u.is_active ? "active" : "deactivated"}</span></td>
+        <td class="hint">${u.created_at ? new Date(u.created_at).toLocaleDateString() : "—"}</td>
+        <td style="text-align:right; white-space:nowrap;">
+          <button class="btn-small" onclick="resetPw(${u.id}, '${escapeText(u.email)}')">Reset password</button>
+          <button class="btn-small ${u.is_active ? "btn-danger" : ""}" ${self ? "disabled" : ""} onclick="setActive(${u.id}, ${!u.is_active})">${u.is_active ? "Deactivate" : "Activate"}</button>
+        </td></tr>`;
+    }).join("");
+    renderPager("pager", r.page, r.pages, r.total, load);
+  }
+
+  async function createUser() {
+    const err = document.getElementById("addError"); err.textContent = "";
+    const body = { name: document.getElementById("newName").value.trim(), email: document.getElementById("newEmail").value.trim(), role: document.getElementById("newRole").value };
+    const pw = document.getElementById("newPassword").value;
+    if (pw) body.password = pw;
+    if (!body.name || !body.email) { err.textContent = "Name and email are required."; return; }
+    try {
+      const u = await Api.adminCreateUser(body);
+      ["newName", "newEmail", "newPassword"].forEach(id => document.getElementById(id).value = "");
+      document.getElementById("addPanel").style.display = "none";
+      if (u.temporary_password) secretBox("Account created", u.email, u.temporary_password);
+      else notice(`<strong>Account created</strong> for ${escapeText(u.email)}.`, "low");
+      load(1);
+    } catch (e) { err.textContent = e.message; }
+  }
+  async function resetPw(id, email) {
+    if (!confirm(`Reset the password for ${email}? Their current password will stop working.`)) return;
+    try { const r = await Api.adminResetPassword(id); secretBox("Password reset", email, r.temporary_password); }
+    catch (e) { alert(e.message); }
+  }
+  async function setRole(id, role) {
+    try { await Api.adminSetRole(id, role); notice("Role updated.", "low"); } catch (e) { alert(e.message); }
+    load();
+  }
+  async function setActive(id, active) {
+    try { await Api.adminSetActive(id, active); } catch (e) { alert(e.message); }
+    load();
+  }
+
+  function downloadBlob(text, name) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" })); a.download = name; a.click();
+  }
+  function downloadTemplate() {
+    downloadBlob("name,email,role,password\nAnn Student,ann@college.edu,student,\nRavi Teacher,ravi@college.edu,teacher,\n", "cogniq_users_template.csv");
+  }
+  function downloadCreds() {
+    downloadBlob("name,email,role,temporary_password\n" + lastCreds.map(c => [c.name, c.email, c.role, c.temporary_password || ""].map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n"), "cogniq_new_accounts.csv");
+  }
+  async function importCsv(file) {
+    if (!file) return;
+    try {
+      const r = await Api.adminImportUsers(file);
+      document.getElementById("importInput").value = "";
+      lastCreds = r.created;
+      let html = `<strong>${r.created.length} account(s) created, ${r.skipped.length} skipped.</strong>`;
+      if (r.created.some(c => c.temporary_password))
+        html += `<p style="margin:6px 0;">Temporary passwords were generated for some accounts. Download them now — they are <u>not shown again</u>.</p>
+                 <button class="btn-small btn-primary" onclick="downloadCreds()"><span data-icon="download"></span>Download credentials CSV</button>`;
+      if (r.skipped.length)
+        html += `<table style="margin-top:12px;"><thead><tr><th>Row</th><th>Email</th><th>Why skipped</th></tr></thead><tbody>` +
+          r.skipped.map(s => `<tr><td>${s.row ?? "—"}</td><td>${escapeText(s.email)}</td><td>${escapeText(s.reason)}</td></tr>`).join("") + `</tbody></table>`;
+      notice(html, r.skipped.length ? "borderline" : "low");
+      applyIcons(document.getElementById("notice"));
+      load(1);
+    } catch (e) { notice(escapeText(e.message), "high"); }
+  }
+  load(1);
+</script>
+</body></html>

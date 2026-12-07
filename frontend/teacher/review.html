@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Review & Analytics — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar">
+    <div class="wordmark"><div class="wordmark-mark" data-icon="brain"></div>COGN<span>IQ</span></div>
+    <div class="tagline">Teacher portal</div>
+    <a class="nav-link" href="/teacher/dashboard.html" data-icon="grid">My exams</a>
+    <a class="nav-link" href="/teacher/courses.html" data-icon="users">Courses</a>
+    <a class="nav-link" href="/teacher/create-exam.html" data-icon="plus">Create exam</a>
+    <div class="nav-spacer"></div>
+    <div class="user-chip" id="userChip"></div>
+    <button class="logout-btn" onclick="Api.clearSession(); window.location.href='/index.html';" data-icon="logout">Log out</button>
+  </nav>
+
+  <main class="main">
+    <div class="page-hero">
+      <div><h1 id="examTitle">Review &amp; analytics</h1><p>Everything the AI-dependency engine, peer-similarity check, and gradebook found for this exam.</p></div>
+      <div style="text-align:right;">
+        <div id="publishStatus" class="pill pill-neutral" style="margin-bottom:8px;">checking…</div><br>
+        <div class="flex-row" style="justify-content:flex-end; gap:6px; flex-wrap:wrap;">
+          <button class="btn-small" onclick="window.print()" title="Print or save as PDF"><span data-icon="download"></span>Print / PDF</button>
+          <button class="btn-small btn-violet" id="publishBtn" onclick="togglePublish()"><span data-icon="checkCircle"></span><span id="publishBtnLabel">Publish results</span></button>
+        </div>
+      </div>
+    </div>
+    <p class="hint" style="margin-top:-14px; margin-bottom:20px;">Students can't see their marks or dependency scores for this exam until you publish — review flagged submissions first, then release.</p>
+
+    <!-- Analytics summary -->
+    <div class="panel panel-hero">
+      <h2 style="display:flex; align-items:center; gap:8px;"><span data-icon="gauge"></span>Class overview</h2>
+      <div class="stat-grid" id="statGrid"></div>
+      <div style="margin-top:20px; display:grid; grid-template-columns:1fr 1fr; gap:20px; max-width:860px;">
+        <div>
+          <div class="hint" style="margin-bottom:6px;">Dependency band distribution</div>
+          <canvas id="bandChart" height="200"></canvas>
+        </div>
+        <div>
+          <div class="hint" style="margin-bottom:6px;">Score distribution (%)</div>
+          <canvas id="scoreDistChart" height="200"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Question difficulty panel -->
+    <h2 style="display:flex; align-items:center; gap:8px;"><span data-icon="list"></span>Question difficulty</h2>
+    <p class="hint">Average score and AI-dependency per question — helps identify which questions students found hardest or which prompted the most AI-looking behaviour.</p>
+    <div class="panel" id="difficultyPanel"><div class="hint">Loading…</div></div>
+
+    <!-- Class gradebook -->
+    <div class="flex-between">
+      <h2 style="display:flex; align-items:center; gap:8px;"><span data-icon="users"></span>Class gradebook</h2>
+      <div class="flex-row">
+        <span class="hint" id="rosterMeta"></span>
+        <button class="btn-small" onclick="downloadCsv(Api.exportCsvUrl(examId), 'cogniq_results.csv')"><span data-icon="download"></span>Export CSV</button>
+      </div>
+    </div>
+    <p class="hint">Every student's marks for this exam, highest first. Use the review queue below to act on flagged attempts.</p>
+    <div class="panel" style="padding:0; overflow-x:auto;">
+      <table id="rosterTable">
+        <thead><tr>
+          <th>Student</th><th>Status</th><th>Marks</th><th>%</th>
+          <th>Dependency</th><th>Band</th><th>Peer match</th><th>Verdict</th><th></th>
+        </tr></thead>
+        <tbody id="rosterBody"></tbody>
+      </table>
+    </div>
+
+    <!-- Collusion / peer similarity -->
+    <div class="flex-between">
+      <h2 style="display:flex; align-items:center; gap:8px;"><span data-icon="fingerprint"></span>Peer similarity</h2>
+      <button class="btn-small btn-violet" onclick="runCollusion()"><span data-icon="sparkles"></span>Run comparison</button>
+    </div>
+    <p class="hint">Compares every pair of submissions against each other. This catches what the dependency
+    score structurally cannot: two students who copied from <em>each other</em> both type normally and both
+    score low. Code is compared after stripping comments, whitespace, and variable names.</p>
+    <div id="collusionResult"><div class="empty-state">Not run yet.</div></div>
+
+    <!-- Review queue -->
+    <div class="flex-between">
+      <h2 style="display:flex; align-items:center; gap:8px;"><span data-icon="eye"></span>Review queue</h2>
+      <div class="tab-group">
+        <button class="tab-btn active" onclick="filterBand(null, this)">All</button>
+        <button class="tab-btn" onclick="filterBand('high', this)">High risk</button>
+        <button class="tab-btn" onclick="filterBand('borderline', this)">Borderline</button>
+        <button class="tab-btn" onclick="filterBand('low', this)">Low</button>
+      </div>
+    </div>
+    <p class="hint">Sorted by AI-dependency score, highest risk first. Nothing here is auto-penalized — every flagged case needs your verdict.</p>
+    <div id="queueList"></div>
+  </main>
+</div>
+
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  const user = Api.requireRole("teacher");
+  if (user) document.getElementById("userChip").textContent = user.name + " · Teacher";
+
+  const params = new URLSearchParams(window.location.search);
+  const examId = params.get("exam_id");
+  let currentBand = null;
+  let chartInstance = null;
+  let currentExam = null;
+
+  function renderPublishStatus() {
+    const statusEl = document.getElementById("publishStatus");
+    const labelEl = document.getElementById("publishBtnLabel");
+    if (currentExam.results_released) {
+      statusEl.textContent = "Results published";
+      statusEl.className = "pill pill-low";
+      labelEl.textContent = "Unpublish (hide results again)";
+    } else {
+      statusEl.textContent = "Results held back";
+      statusEl.className = "pill pill-borderline";
+      labelEl.textContent = "Publish results";
+    }
+  }
+
+  async function togglePublish() {
+    const newState = !currentExam.results_released;
+    if (newState && !confirm("Publish results? Students will immediately be able to see their marks and dependency scores for this exam.")) return;
+    const r = await Api.publishResults(examId, newState);
+    currentExam.results_released = r.results_released;
+    renderPublishStatus();
+  }
+
+  async function loadAll() {
+    const exam = await Api.getExam(examId);
+    currentExam = exam;
+    document.getElementById("examTitle").textContent = exam.title;
+    renderPublishStatus();
+
+    const analytics = await Api.examAnalytics(examId);
+    document.getElementById("statGrid").innerHTML = `
+      <div class="stat-box"><div class="stat-box-icon">${icon("users")}</div><div class="stat-value">${analytics.total_submissions}</div><div class="stat-label">Submissions</div></div>
+      <div class="stat-box"><div class="stat-box-icon violet">${icon("award")}</div><div class="stat-value">${analytics.average_score_pct}%</div><div class="stat-label">Avg. score</div></div>
+      <div class="stat-box"><div class="stat-box-icon">${icon("fingerprint")}</div><div class="stat-value">${analytics.average_dependency_score}</div><div class="stat-label">Avg. dependency score</div></div>
+      <div class="stat-box"><div class="stat-box-icon danger">${icon("alertTriangle")}</div><div class="stat-value" style="color:var(--danger)">${analytics.band_counts.high || 0}</div><div class="stat-label">High-risk flags</div></div>
+      <div class="stat-box"><div class="stat-box-icon warn">${icon("eye")}</div><div class="stat-value" style="color:var(--warn)">${analytics.band_counts.borderline || 0}</div><div class="stat-label">Borderline flags</div></div>
+    `;
+
+    applyIcons();
+
+    // Band distribution bar chart
+    const ctx = document.getElementById("bandChart");
+    if (chartInstance) chartInstance.destroy();
+    chartInstance = new Chart(ctx, {
+      type: "bar",
+      data: {
+        labels: ["Low risk", "Borderline", "High risk"],
+        datasets: [{
+          data: [analytics.band_counts.low || 0, analytics.band_counts.borderline || 0, analytics.band_counts.high || 0],
+          backgroundColor: ["#59C97A", "#F5A623", "#EF5350"],
+          borderRadius: 4,
+        }]
+      },
+      options: {
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { ticks: { color: "#93A1BE" }, grid: { display: false } },
+          y: { ticks: { color: "#93A1BE", stepSize: 1 }, grid: { color: "#23304A" }, beginAtZero: true }
+        }
+      }
+    });
+
+    // Score distribution histogram
+    const scoreCtx = document.getElementById("scoreDistChart");
+    if (scoreCtx && analytics.score_distribution && analytics.score_distribution.length) {
+      const buckets = Array(10).fill(0);
+      analytics.score_distribution.forEach(s => {
+        const idx = Math.min(9, Math.floor(s / 10));
+        buckets[idx]++;
+      });
+      new Chart(scoreCtx, {
+        type: "bar",
+        data: {
+          labels: ["0-9%","10-19%","20-29%","30-39%","40-49%","50-59%","60-69%","70-79%","80-89%","90-100%"],
+          datasets: [{ data: buckets, backgroundColor: "#4FD1C5", borderRadius: 4 }]
+        },
+        options: {
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: "#93A1BE", maxRotation: 40 }, grid: { display: false } },
+            y: { ticks: { color: "#93A1BE", stepSize: 1 }, grid: { color: "#23304A" }, beginAtZero: true }
+          }
+        }
+      });
+    } else if (scoreCtx) {
+      scoreCtx.parentElement.innerHTML = `<div class="hint" style="text-align:center; padding:20px;">No submitted scores yet</div>`;
+    }
+
+    // Question difficulty panel
+    try {
+      const diff = await Api.questionDifficulty(examId);
+      const dp = document.getElementById("difficultyPanel");
+      if (dp && diff.questions && diff.questions.length) {
+        dp.innerHTML = `<div style="overflow-x:auto;"><table>
+          <thead><tr><th>Question</th><th>Type</th><th>Avg score</th><th>Avg %</th><th>Attempts</th><th>Avg paste chars</th></tr></thead>
+          <tbody>${diff.questions.map(q => `
+            <tr>
+              <td style="max-width:260px; word-break:break-word;">${escapeHtml(q.prompt)}</td>
+              <td><span class="pill pill-neutral">${q.type}</span></td>
+              <td>${q.avg_score} / ${q.max_marks}</td>
+              <td>
+                <div class="breakdown-bar-track" style="width:80px; display:inline-block; vertical-align:middle;">
+                  <div class="breakdown-bar-fill" style="width:${q.avg_pct}%; background:${q.avg_pct >= 70 ? 'var(--success)' : q.avg_pct >= 40 ? 'var(--warn)' : 'var(--danger)'};"></div>
+                </div>
+                <span class="hint">${q.avg_pct}%</span>
+              </td>
+              <td>${q.attempt_count}</td>
+              <td><span class="hint">${q.avg_paste_chars ?? 0} chars avg</span></td>
+            </tr>`).join("")}
+          </tbody></table></div>`;
+      } else if (dp) {
+        dp.innerHTML = `<div class="empty-state">No submissions yet — difficulty data appears after students submit.</div>`;
+      }
+    } catch (e) { /* non-critical */ }
+
+    await loadRoster();
+    await loadQueue();
+  }
+
+  async function loadRoster() {
+    const r = await Api.examRoster(examId);
+    document.getElementById("rosterMeta").textContent =
+      `${r.submitted_count}/${r.total_students} submitted · class avg ${r.class_average_pct}% · ` +
+      `${r.pending_review_count} awaiting review`;
+
+    const body = document.getElementById("rosterBody");
+    if (!r.rows.length) {
+      body.innerHTML = `<tr><td colspan="9" class="empty-state">No students have started this exam yet.</td></tr>`;
+      return;
+    }
+    body.innerHTML = r.rows.map(row => {
+      const verdictLabel = row.verdict
+        ? `<span class="pill pill-${row.verdict === 'genuine' ? 'low' : row.verdict === 'ai_assisted' ? 'high' : 'borderline'}">${row.verdict.replace('_',' ')}</span>`
+        : (row.dependency_band && row.dependency_band !== 'low'
+            ? `<span class="hint">pending</span>` : `<span class="hint">—</span>`);
+      // One-click clear for a borderline student the teacher is satisfied with.
+      const quickAction = (!row.verdict && row.dependency_band === 'borderline')
+        ? `<button class="btn-small" onclick="markFair(${row.submission_id}, '${row.student_name.replace(/'/g,"")}')">Mark as fair</button>`
+        : "";
+      return `<tr>
+        <td><strong>${row.student_name}</strong><br><span class="hint">${row.student_email}</span></td>
+        <td><span class="hint">${row.status.replace('_',' ')}</span>${row.scoring_exempt ? '<br><span class="pill pill-neutral" title="Accessibility accommodation - behavioural scoring skipped">exempt</span>' : ''}</td>
+        <td>${row.total_score}/${row.max_score}</td>
+        <td>${row.percentage}%</td>
+        <td>${row.dependency_score ?? '—'}</td>
+        <td>${bandPillHtml(row.dependency_band)}</td>
+        <td>${row.peer_similarity_score != null ? `<span class="pill ${row.peer_similarity_score >= 0.9 ? 'pill-high' : 'pill-borderline'}">${Math.round(row.peer_similarity_score*100)}%</span>` : '<span class="hint">—</span>'}</td>
+        <td>${verdictLabel}</td>
+        <td>${quickAction}</td>
+      </tr>`;
+    }).join("");
+  }
+
+  /* Fast path for the common case: a borderline student the teacher knows is
+     fine. Still records a justification, because an audit trail with blank
+     reasons is worthless if a decision is ever challenged. */
+  async function markFair(subId, name) {
+    const reason = prompt(`Mark ${name}'s attempt as genuine.\n\nJustification (required, stored in the audit trail):`);
+    if (reason === null) return;
+    if (!reason.trim()) { alert("A justification is required."); return; }
+    try {
+      await Api.submitVerdict(subId, { decision: "genuine", comment: reason.trim(), penalty_applied: false });
+      await loadRoster(); await loadQueue();
+    } catch (e) { alert("Failed: " + e.message); }
+  }
+
+  async function loadQueue() {
+    const subs = await Api.reviewQueue(examId, currentBand);
+    const container = document.getElementById("queueList");
+    if (subs.length === 0) {
+      container.innerHTML = `<div class="empty-state">No submissions in this filter yet.</div>`;
+      return;
+    }
+    container.innerHTML = "";
+    for (const s of subs) {
+      const panel = document.createElement("div");
+      panel.className = `panel panel-spine spine-${s.dependency_band || 'neutral'}`;
+      panel.innerHTML = `
+        <div class="flex-between">
+          <div>
+            <strong>${s.student_name}</strong> <span class="hint">${s.student_email}</span><br>
+            <span class="hint">Submitted ${fmtDate(s.submitted_at)} · Score: ${s.total_score}/${s.max_score}</span>
+          </div>
+          <div class="flex-row">
+            ${bandPillHtml(s.dependency_band)}
+            <span class="stat-value" style="font-size:1.2rem;">${s.dependency_score ?? '—'}</span>
+            <button class="btn-small" onclick="toggleDetail(${s.id})">${icon("eye")}View evidence</button>
+          </div>
+        </div>
+        <div id="detail-${s.id}" style="display:none; margin-top:14px;"></div>
+      `;
+      container.appendChild(panel);
+    }
+  }
+
+  async function runCollusion() {
+    const el = document.getElementById("collusionResult");
+    el.innerHTML = `<div class="hint">Comparing submissions…</div>`;
+    try {
+      const r = await Api.collusionReport(examId);
+      if (!r.pairs || !r.pairs.length) {
+        el.innerHTML = `<div class="panel"><div class="empty-state">No pairs above the ${(r.threshold*100)||75}% similarity threshold across ${r.compared_submissions || 0} submissions.</div></div>`;
+        return;
+      }
+      el.innerHTML = `<div class="hint" style="margin-bottom:10px;">${r.note}</div>` + r.pairs.map((p, i) => `
+        <div class="panel panel-spine ${p.similarity >= 0.9 ? 'spine-high' : 'spine-borderline'}">
+          <div class="flex-between">
+            <div>
+              <strong>${p.a_student}</strong> &harr; <strong>${p.b_student}</strong>
+              <div class="hint">${p.prompt || ''}</div>
+            </div>
+            <div class="flex-row">
+              <span class="pill ${p.similarity >= 0.9 ? 'pill-high' : 'pill-borderline'}">${Math.round(p.similarity*100)}% match</span>
+              <span class="hint">${p.method.replace('_',' ')}</span>
+              <button class="btn-small" onclick="togglePair(${i})">Compare</button>
+            </div>
+          </div>
+          <div id="pair-${i}" style="display:none; margin-top:12px;">
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+              <div><div class="hint">${p.a_student}</div><pre style="background:var(--bg); padding:10px; border-radius:4px; font-size:0.72rem; white-space:pre-wrap; max-height:260px; overflow:auto;">${escapeHtml(p.a_answer)}</pre></div>
+              <div><div class="hint">${p.b_student}</div><pre style="background:var(--bg); padding:10px; border-radius:4px; font-size:0.72rem; white-space:pre-wrap; max-height:260px; overflow:auto;">${escapeHtml(p.b_answer)}</pre></div>
+            </div>
+          </div>
+        </div>`).join("");
+    } catch (e) {
+      el.innerHTML = `<div class="error-msg">${e.message}</div>`;
+    }
+  }
+
+  function togglePair(i) {
+    const el = document.getElementById(`pair-${i}`);
+    el.style.display = el.style.display === "block" ? "none" : "block";
+  }
+
+  function escapeHtml(t) {
+    return (t||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  }
+
+  function filterBand(band, btnEl) {
+    currentBand = band;
+    if (btnEl) {
+      btnEl.parentElement.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      btnEl.classList.add("active");
+    }
+    loadQueue();
+  }
+
+  async function toggleDetail(subId) {
+    const el = document.getElementById(`detail-${subId}`);
+    if (el.style.display === "block") { el.style.display = "none"; return; }
+
+    const detail = await Api.getSubmission(subId);
+    let breakdownHtml = "";
+    for (const q of detail.per_question) {
+      let signalsHtml = "";
+      // Extract RF prediction data if present
+      const rfPredLabel = q.dependency_breakdown ? q.dependency_breakdown["rf_pred_label"] : null;
+      const pLow = q.dependency_breakdown ? q.dependency_breakdown["P(low)"] : null;
+      const pBorderline = q.dependency_breakdown ? q.dependency_breakdown["P(borderline)"] : null;
+      const pHigh = q.dependency_breakdown ? q.dependency_breakdown["P(high)"] : null;
+
+      let rfHtml = "";
+      if (pLow !== undefined && pBorderline !== undefined && pHigh !== undefined) {
+        const pLowPct = Math.round(pLow * 100);
+        const pBorderlinePct = Math.round(pBorderline * 100);
+        const pHighPct = Math.round(pHigh * 100);
+        rfHtml = `
+          <div style="margin:10px 0 6px; padding:10px; background:var(--bg); border-radius:var(--radius-sm); border:1px solid var(--border);">
+            <div class="hint" style="margin-bottom:8px; display:flex; align-items:center; gap:5px;">${icon("sparkles")}<strong>ML Confidence (Random Forest)</strong> — Prediction: <span class="pill pill-${rfPredLabel === 'high' ? 'high' : rfPredLabel === 'borderline' ? 'borderline' : 'low'}">${rfPredLabel || '—'}</span></div>
+            <div style="margin-bottom:4px;">
+              <div class="flex-between"><span class="hint">🟢 Low risk</span><span class="hint">${pLowPct}%</span></div>
+              <div class="breakdown-bar-track"><div class="breakdown-bar-fill" style="width:${pLowPct}%; background:var(--success);"></div></div>
+            </div>
+            <div style="margin-bottom:4px;">
+              <div class="flex-between"><span class="hint">🟡 Borderline</span><span class="hint">${pBorderlinePct}%</span></div>
+              <div class="breakdown-bar-track"><div class="breakdown-bar-fill" style="width:${pBorderlinePct}%; background:var(--warn);"></div></div>
+            </div>
+            <div>
+              <div class="flex-between"><span class="hint">🔴 High risk</span><span class="hint">${pHighPct}%</span></div>
+              <div class="breakdown-bar-track"><div class="breakdown-bar-fill" style="width:${pHighPct}%; background:var(--danger);"></div></div>
+            </div>
+          </div>`;
+      }
+
+      for (const [k, v] of Object.entries(q.dependency_breakdown || {})) {
+        if (["rf_pred_label", "P(low)", "P(borderline)", "P(high)"].includes(k)) continue;
+        signalsHtml += `
+          <div style="margin-bottom:6px;">
+            <div class="flex-between"><span class="hint">${k.replace(/_/g, ' ')}</span><span class="hint">${v}</span></div>
+            <div class="breakdown-bar-track"><div class="breakdown-bar-fill" style="width:${v}%"></div></div>
+          </div>`;
+      }
+      breakdownHtml += `
+        <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:10px;">
+          <div class="flex-between">
+            <strong>${q.prompt}</strong>
+            <div class="flex-row">
+              <span>${q.awarded_marks}/${q.max_marks} marks</span>
+              <button class="btn-small" onclick="openRegrade(${subId}, ${q.question_id}, ${q.max_marks}, ${q.awarded_marks})">Re-grade</button>
+            </div>
+          </div>
+          <div class="hint">Question dependency score: ${q.dependency_score}</div>
+          ${rfHtml}
+          ${signalsHtml}
+        </div>`;
+    }
+
+    let verdictHtml = "";
+    if (detail.verdict) {
+      verdictHtml = `<div class="hint" style="margin-top:10px;">Already reviewed: <strong>${detail.verdict.decision}</strong> — "${detail.verdict.comment}"</div>`;
+    } else {
+      verdictHtml = `
+        <div style="margin-top:14px; border-top:1px solid var(--border); padding-top:14px;">
+          <label>Your verdict</label>
+          <select id="decision-${subId}">
+            <option value="genuine">Genuine — student's own work</option>
+            <option value="ai_assisted">AI-assisted — likely not independent</option>
+            <option value="inconclusive">Inconclusive — needs a conversation with the student</option>
+          </select>
+          <label>Justification (required, becomes part of the audit trail)</label>
+          <textarea id="comment-${subId}" rows="2" placeholder="Why did you decide this?"></textarea>
+          <label class="flex-row" style="margin-top:10px;"><input type="checkbox" id="penalty-${subId}" style="width:auto;"> Apply penalty</label>
+          <button class="btn-primary btn-small" style="margin-top:10px;" onclick="submitVerdict(${subId})">Save verdict</button>
+          <div class="error-msg" id="verdictError-${subId}"></div>
+        </div>`;
+    }
+
+    el.innerHTML = breakdownHtml + verdictHtml;
+    el.style.display = "block";
+  }
+
+  /* Semantic grading is a heuristic - it will occasionally under-credit a
+     correct answer phrased unusually. The teacher always has the final say on
+     marks, exactly as they do on the integrity verdict. */
+  async function openRegrade(subId, qId, maxMarks, current) {
+    const raw = prompt(`Re-grade this answer (0 to ${maxMarks}).\n\nCurrently: ${current}`, current);
+    if (raw === null) return;
+    const marks = parseFloat(raw);
+    if (isNaN(marks) || marks < 0 || marks > maxMarks) { alert(`Enter a number between 0 and ${maxMarks}.`); return; }
+    const comment = prompt("Reason for the change (stored with the mark):") || "";
+    try {
+      const r = await Api.regrade(subId, qId, marks, comment);
+      alert(`Updated. Auto-grade was ${r.auto_was}, now ${r.now}. New total: ${r.new_total}`);
+      await loadRoster(); await loadQueue();
+    } catch (e) { alert("Failed: " + e.message); }
+  }
+
+  async function submitVerdict(subId) {
+    const decision = document.getElementById(`decision-${subId}`).value;
+    const comment = document.getElementById(`comment-${subId}`).value.trim();
+    const penalty = document.getElementById(`penalty-${subId}`).checked;
+    const errEl = document.getElementById(`verdictError-${subId}`);
+    try {
+      await Api.submitVerdict(subId, { decision, comment, penalty_applied: penalty });
+      await loadRoster();
+      loadQueue();
+    } catch (e) {
+      errEl.textContent = e.message;
+    }
+  }
+
+  loadAll();
+</script>
+</body>
+</html>

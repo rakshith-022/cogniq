@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>My Insights — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+<style>
+  .feedback-point { border-left: 2px solid var(--border); padding-left: 14px; margin: 14px 0; }
+  .feedback-point .obs { color: var(--text); font-size: 0.9rem; }
+  .feedback-point .sug { color: var(--text-dim); font-size: 0.85rem; margin-top: 4px; }
+  .strength-item { color: var(--success); font-size: 0.85rem; margin: 5px 0; }
+  .qbar { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; margin: 5px 0; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar">
+    <div class="wordmark"><div class="wordmark-mark" data-icon="brain"></div>COGN<span>IQ</span></div>
+    <div class="tagline">Student portal</div>
+    <a class="nav-link" href="/student/dashboard.html" data-icon="grid">Exams</a>
+    <a class="nav-link active" href="/student/insights.html" data-icon="gauge">My insights</a>
+    <div class="nav-spacer"></div>
+    <div class="user-chip" id="userChip"></div>
+    <button class="logout-btn" onclick="Api.clearSession(); window.location.href='/index.html';" data-icon="logout">Log out</button>
+  </nav>
+
+  <main class="main">
+    <div class="page-hero"><div><h1>My insights</h1><p>Your marks, and how you worked. This page is for you — your teacher sees the same data on their own review screen, but nothing here is a verdict.</p></div></div>
+
+    <!-- Submission celebration banner (shown when redirected from exam) -->
+    <div id="submittedBanner" style="display:none; margin-bottom:20px;"></div>
+
+    <div class="stat-grid" id="summaryStats" style="margin-bottom:20px;"></div>
+
+    <div class="panel panel-hero" id="trendPanel">
+      <h2 style="display:flex; align-items:center; gap:8px;"><span data-icon="chart"></span>Score vs. dependency over time</h2>
+      <p class="hint">A rising dependency line alongside a flat score line is the pattern worth watching.</p>
+      <canvas id="trendChart" height="90"></canvas>
+    </div>
+
+    <h2 style="display:flex; align-items:center; gap:8px;"><span data-icon="clock"></span>Exam history</h2>
+    <p class="hint">Select an exam to see its full breakdown and suggestions.</p>
+    <div id="historyList"></div>
+  </main>
+</div>
+
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  const user = Api.requireRole("student");
+  if (user) document.getElementById("userChip").textContent = user.name + " · Student";
+
+  let subsById = {};
+
+  // Show celebration banner if redirected from exam submission
+  const urlParams = new URLSearchParams(window.location.search);
+  if (urlParams.get("just_submitted") === "1") {
+    const banner = document.getElementById("submittedBanner");
+    banner.style.display = "block";
+    banner.innerHTML = `
+      <div class="panel panel-spine spine-low" style="display:flex; align-items:center; gap:14px; padding:16px 20px;">
+        <div style="font-size:2.2rem;">🎉</div>
+        <div>
+          <strong style="font-size:1.05rem; color:var(--success);">Exam submitted successfully!</strong>
+          <div style="font-size:0.88rem; color:var(--text-dim); margin-top:3px;">Your answers have been saved. Your teacher will review and release results — check back here once they do.</div>
+        </div>
+        <button class="btn-small" style="margin-left:auto; flex-shrink:0;" onclick="this.parentElement.parentElement.style.display='none'">Dismiss</button>
+      </div>`;
+    // Clean the URL so a refresh doesn't re-show the banner
+    history.replaceState(null, "", "/student/insights.html");
+  }
+
+  async function load() {
+    const [{ trend }, mySubs] = await Promise.all([Api.studentTrend(), Api.mySubmissions()]);
+    for (const s of mySubs) subsById[s.id] = s;
+
+    const container = document.getElementById("historyList");
+
+    if (!trend.length) {
+      container.innerHTML = `<div class="empty-state">No completed exams yet — your insights appear here after your first submission.</div>`;
+      document.getElementById("trendPanel").style.display = "none";
+      return;
+    }
+
+    // ---- summary stats ----
+    const avgScore = (trend.reduce((a, t) => a + t.score_pct, 0) / trend.length).toFixed(1);
+    const avgDep = (trend.reduce((a, t) => a + (t.dependency_score || 0), 0) / trend.length).toFixed(1);
+    const flagged = trend.filter(t => t.dependency_band !== "low").length;
+    document.getElementById("summaryStats").innerHTML = `
+      <div class="stat-box"><div class="stat-box-icon">${icon("bookOpen")}</div><div class="stat-value">${trend.length}</div><div class="stat-label">Exams taken</div></div>
+      <div class="stat-box"><div class="stat-box-icon violet">${icon("award")}</div><div class="stat-value">${avgScore}%</div><div class="stat-label">Average score</div></div>
+      <div class="stat-box"><div class="stat-box-icon">${icon("fingerprint")}</div><div class="stat-value">${avgDep}</div><div class="stat-label">Average dependency</div></div>
+      <div class="stat-box"><div class="stat-box-icon ${flagged ? 'warn' : ''}">${icon(flagged ? "alertTriangle" : "checkCircle")}</div><div class="stat-value" style="color:${flagged ? 'var(--warn)' : 'var(--success)'}">${flagged}</div><div class="stat-label">Flagged for review</div></div>
+    `;
+    applyIcons();
+
+    // ---- trend chart ----
+    new Chart(document.getElementById("trendChart"), {
+      type: "line",
+      data: {
+        labels: trend.map(t => t.exam_title),
+        datasets: [
+          { label: "Score %", data: trend.map(t => t.score_pct), borderColor: "#4FD1C5", backgroundColor: "rgba(79,209,197,0.15)", tension: 0.3 },
+          { label: "Dependency score", data: trend.map(t => t.dependency_score), borderColor: "#F5A623", backgroundColor: "rgba(245,166,35,0.15)", tension: 0.3 },
+        ]
+      },
+      options: {
+        plugins: { legend: { labels: { color: "#93A1BE" } } },
+        scales: {
+          x: { ticks: { color: "#93A1BE" }, grid: { display: false } },
+          y: { ticks: { color: "#93A1BE" }, grid: { color: "#23304A" }, min: 0, max: 100 }
+        }
+      }
+    });
+
+    // ---- history list ----
+    container.innerHTML = "";
+    const submittedSubs = mySubs.filter(s => s.status !== "in_progress");
+    for (const s of submittedSubs) {
+      const panel = document.createElement("div");
+      const pending = s.status === "pending_release";
+      panel.className = `panel panel-spine spine-${pending ? 'neutral' : (s.dependency_band || 'neutral')}`;
+      const pct = (!pending && s.max_score) ? Math.round(100 * s.total_score / s.max_score) : 0;
+      const scoreCell = pending
+        ? `<div class="stat-value" style="font-size:1.2rem; color:var(--text-faint);">—</div><div class="stat-label">pending</div>`
+        : `<div class="stat-value" style="font-size:1.2rem;">${s.total_score}/${s.max_score}</div><div class="stat-label">${pct}%</div>`;
+      const depCell = pending
+        ? `<div class="stat-value" style="font-size:1.2rem; color:var(--text-faint);">—</div><div class="stat-label">pending</div>`
+        : `<div class="stat-value" style="font-size:1.2rem;">${s.dependency_score ?? '—'}</div><div class="stat-label">dependency</div>`;
+      panel.innerHTML = `
+        <div class="flex-between">
+          <div>
+            <strong style="font-size:1rem;">${s.exam_title || ('Submission #' + s.id)}</strong><br>
+            <span class="hint">Submitted ${fmtDate(s.submitted_at)}</span>
+          </div>
+          <div class="flex-row">
+            <div style="text-align:right;">${scoreCell}</div>
+            <div style="text-align:right;">${depCell}</div>
+            ${pending ? '<span class="pill pill-neutral">awaiting publish</span>' : bandPillHtml(s.dependency_band)}
+            <button class="btn-small" onclick="toggleDetail(${s.id})">${icon("eye")}Details</button>
+          </div>
+        </div>
+        <div id="detail-${s.id}" style="display:none; margin-top:16px;"></div>`;
+      container.appendChild(panel);
+      applyIcons(panel);
+    }
+
+    if (submittedSubs.length) toggleDetail(submittedSubs[submittedSubs.length - 1].id);
+  }
+
+  async function toggleDetail(subId) {
+    const el = document.getElementById(`detail-${subId}`);
+    if (!el) return;
+    if (el.style.display === "block") { el.style.display = "none"; return; }
+    el.innerHTML = `<div class="hint">Loading…</div>`;
+    el.style.display = "block";
+
+    const d = await Api.getSubmission(subId);
+
+    if (d.results_released === false) {
+      el.innerHTML = `
+        <div class="panel panel-spine spine-borderline" style="background:var(--bg); margin:0;">
+          <div class="flex-row"><span data-icon="clock"></span><strong>Results not published yet</strong></div>
+          <p style="margin:8px 0 0; font-size:0.85rem;">Your teacher hasn't released marks for this exam yet — this is normal, not an error. Check back once they've finished reviewing.</p>
+        </div>`;
+      applyIcons(el);
+      return;
+    }
+
+    const fb = (d.dependency_breakdown && d.dependency_breakdown.feedback) || null;
+
+    // --- per-question marks ---
+    let qHtml = `<h3 style="margin-top:0;">Per-question results</h3>`;
+    for (const q of d.per_question) {
+      const pct = q.max_marks ? Math.round(100 * q.awarded_marks / q.max_marks) : 0;
+      qHtml += `
+        <div class="qbar">
+          <div>
+            <div style="font-size:0.88rem; color:var(--text);">${q.prompt}</div>
+            <div class="breakdown-bar-track"><div class="breakdown-bar-fill" style="width:${pct}%"></div></div>
+          </div>
+          <div style="text-align:right; min-width:100px;">
+            <div style="font-size:0.9rem;">${q.awarded_marks}/${q.max_marks}</div>
+            <div class="hint">dep ${q.dependency_score}</div>
+          </div>
+        </div>`;
+    }
+
+    // --- feedback ---
+    let fbHtml = "";
+    if (fb) {
+      fbHtml = `
+        <hr class="divider">
+        <h3 style="margin-top:0;">${fb.headline}</h3>
+        <p style="font-size:0.88rem;">${fb.body}</p>`;
+
+      if (fb.strengths && fb.strengths.length) {
+        fbHtml += `<div style="margin-top:12px;"><strong style="font-size:0.85rem; color:var(--success);">What went well</strong>`;
+        fb.strengths.forEach(s => fbHtml += `<div class="strength-item">${s}</div>`);
+        fbHtml += `</div>`;
+      }
+
+      if (fb.points && fb.points.length) {
+        fbHtml += `<div style="margin-top:16px;"><strong style="font-size:0.85rem; color:var(--warn);">Worth thinking about</strong>`;
+        fb.points.forEach(p => {
+          fbHtml += `
+            <div class="feedback-point">
+              <div class="obs">${p.observation}</div>
+              <div class="sug">${p.suggestion}</div>
+              <div class="hint">Affected ${p.questions_affected} question(s) · signal strength ${p.strength}</div>
+            </div>`;
+        });
+        fbHtml += `</div>`;
+      }
+    }
+
+    // --- teacher verdict, if any ---
+    let vHtml = "";
+    if (d.verdict) {
+      const colour = d.verdict.decision === "genuine" ? "var(--success)"
+                    : d.verdict.decision === "ai_assisted" ? "var(--danger)" : "var(--warn)";
+      const label = d.verdict.decision === "genuine" ? "Reviewed and cleared by your teacher"
+                    : d.verdict.decision === "ai_assisted" ? "Your teacher recorded this as AI-assisted"
+                    : "Your teacher marked this inconclusive";
+      vHtml = `
+        <hr class="divider">
+        <div class="panel" style="background:var(--bg); margin:0;">
+          <strong style="color:${colour}; font-size:0.9rem;">${label}</strong>
+          <p style="font-size:0.85rem; margin:6px 0 0;">${d.verdict.comment}</p>
+          <div class="hint">${fmtDate(d.verdict.reviewed_at)}</div>
+        </div>`;
+    } else if (d.dependency_band && d.dependency_band !== "low") {
+      vHtml = `<hr class="divider"><div class="hint">Awaiting teacher review — no decision has been made yet.</div>`;
+    }
+
+    el.innerHTML = qHtml + fbHtml + vHtml;
+    applyIcons(el);
+  }
+
+  load();
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+sqlalchemy==2.0.35
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
+pydantic>=2.9.2
+email-validator==2.2.0
+scikit-learn>=1.5.2
+numpy>=1.26.4
+python-multipart==0.0.9
+
+# Testing (backend/tests/) - not needed to just run the app
+pytest>=8.0.0
+httpx>=0.27.0
+
+# Optional upgrade: install this to switch semantic_match.py from TF-IDF to
+# real sentence embeddings (better paraphrase understanding, fixes the
+# keyword-stuffing weakness documented in that file's docstring). Needs
+# internet access the first time to download the model (~90MB, cached after).
+# Uncomment and re-run `pip install -r requirements.txt`, or just run
+# `pip install sentence-transformers` directly - no code change needed,
+# semantic_match.py detects it automatically at import time.
+# sentence-transformers>=3.0.0
+
+# PostgreSQL driver - only needed if DATABASE_URL points at Postgres (the
+# Docker image installs it for you). On Windows prefer: pip install psycopg2-binary
+# psycopg2-binary>=2.9

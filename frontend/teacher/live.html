@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Live monitor — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+<style>
+  .monitor-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:14px; margin-top:16px; }
+  .student-card { background:var(--bg-panel); border:1px solid var(--border-soft); border-radius:var(--radius); padding:14px 16px; position:relative; transition:border-color 0.3s; }
+  .student-card.alert  { border-left:4px solid var(--danger); animation: pulse-border 2s ease-in-out infinite; }
+  .student-card.warn   { border-left:4px solid var(--warn); }
+  .student-card.ok     { border-left:4px solid var(--success); }
+  .student-card.offline{ opacity:0.55; }
+  @keyframes pulse-border { 0%,100%{border-left-color:var(--danger);} 50%{border-left-color:#ff8888;} }
+  .card-header { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:10px; }
+  .card-name   { font-weight:600; font-size:0.95rem; }
+  .card-email  { font-size:0.72rem; color:var(--text-faint); }
+  .card-status { display:flex; flex-direction:column; align-items:flex-end; gap:4px; }
+  .presence-dot{ width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:5px; }
+  .dot-online  { background:var(--success); box-shadow:0 0 8px var(--success-glow,#4ade8060); }
+  .dot-idle    { background:var(--warn); }
+  .dot-offline { background:var(--text-faint); }
+  .signals     { display:flex; flex-wrap:wrap; gap:5px; margin-top:8px; }
+  .signal-pill { font-size:0.7rem; padding:2px 8px; border-radius:20px; }
+  .signal-ok   { background:rgba(74,222,128,0.12); color:var(--success); border:1px solid rgba(74,222,128,0.3); }
+  .signal-warn { background:rgba(251,191,36,0.12); color:var(--warn);    border:1px solid rgba(251,191,36,0.3); }
+  .signal-high { background:rgba(248,113,113,0.12); color:var(--danger); border:1px solid rgba(248,113,113,0.3); }
+  .progress-bar{ height:4px; border-radius:2px; background:var(--border-soft); margin-top:10px; }
+  .progress-fill{ height:100%; border-radius:2px; background:var(--accent-bright); transition:width 0.5s; }
+  .timer-val   { font-variant-numeric:tabular-nums; font-size:0.82rem; }
+  .timer-warn  { color:var(--warn); font-weight:600; }
+  .alert-banner{ background:rgba(248,113,113,0.1); border:1px solid var(--danger); border-radius:var(--radius-sm); padding:6px 10px; font-size:0.8rem; color:var(--danger); margin-top:8px; }
+  .view-toggle { display:flex; gap:6px; }
+  .view-btn    { font-size:0.8rem; padding:5px 12px; border-radius:var(--radius-sm); border:1px solid var(--border-soft); background:var(--bg); cursor:pointer; color:var(--text); }
+  .view-btn.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar">
+    <div class="wordmark"><div class="wordmark-mark" data-icon="brain"></div>COGN<span>IQ</span></div>
+    <div class="tagline">Teacher portal</div>
+    <a class="nav-link" href="/teacher/dashboard.html" data-icon="grid">My exams</a>
+    <a class="nav-link" href="/teacher/courses.html" data-icon="users">Courses</a>
+    <a class="nav-link" href="/teacher/create-exam.html" data-icon="plus">Create exam</a>
+    <div class="nav-spacer"></div>
+    <div class="user-chip" id="userChip"></div>
+    <button class="logout-btn" onclick="Api.clearSession(); window.location.href='/index.html';" data-icon="logout">Log out</button>
+  </nav>
+  <main class="main">
+    <div class="page-hero">
+      <div>
+        <h1 id="examTitle">Live monitor</h1>
+        <p>Real-time view of every student — integrity signals update every 3 s.</p>
+      </div>
+      <div class="flex-row">
+        <span id="connStatus" class="pill pill-neutral">connecting…</span>
+        <div class="view-toggle">
+          <button class="view-btn active" id="btnCards" onclick="setView('cards')">Cards</button>
+          <button class="view-btn" id="btnTable" onclick="setView('table')">Table</button>
+        </div>
+        <button class="btn-small" id="pauseBtn" onclick="togglePause()">Pause</button>
+        <a class="btn btn-small btn-violet" id="reviewLink" href="#"><span data-icon="chart"></span>Review &amp; analytics</a>
+      </div>
+    </div>
+
+    <!-- Summary stat boxes -->
+    <div class="stat-grid" id="summary" style="margin-bottom:18px;"></div>
+
+    <!-- Alert banner for high-risk events -->
+    <div id="alertBanner" style="display:none;" class="alert-banner">
+      ⚠ <span id="alertText"></span>
+    </div>
+
+    <!-- Card view (default) -->
+    <div id="cardsView" class="monitor-grid"></div>
+
+    <!-- Table view -->
+    <div id="tableView" style="display:none;" class="panel" style="padding:0;overflow-x:auto;">
+      <table>
+        <thead><tr>
+          <th>Student</th><th>Status</th><th>Question</th><th>Time left</th>
+          <th>Pastes</th><th>Tab switches</th><th>Camera</th><th>Fullscreen exits</th>
+          <th>Right-clicks</th><th>Large pastes</th><th>Last seen</th>
+        </tr></thead>
+        <tbody id="liveBody"><tr><td colspan="11" class="empty-state">Loading…</td></tr></tbody>
+      </table>
+    </div>
+    <p class="hint" style="margin-top:12px;">
+      🟢 Online = heartbeat &lt;25 s &nbsp;·&nbsp; 🟡 Idle = 25–90 s &nbsp;·&nbsp; ⚫ Offline = &gt;90 s &nbsp;·&nbsp;
+      A pulsing red border = 3+ integrity events this session.
+    </p>
+  </main>
+</div>
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  const user = Api.requireRole("teacher");
+  if (user) document.getElementById("userChip").textContent = user.name + " · Teacher";
+  const examId = new URLSearchParams(location.search).get("exam_id");
+  document.getElementById("reviewLink").href = `/teacher/review.html?exam_id=${examId}`;
+
+  let data = null, fetchedAt = 0, paused = false, failures = 0;
+  let currentView = "cards";
+
+  function setView(v) {
+    currentView = v;
+    document.getElementById("cardsView").style.display = v === "cards" ? "grid" : "none";
+    document.getElementById("tableView").style.display = v === "table"  ? "block" : "none";
+    document.getElementById("btnCards").classList.toggle("active", v === "cards");
+    document.getElementById("btnTable").classList.toggle("active", v === "table");
+    render();
+  }
+
+  function fmtClock(sec) {
+    if (sec == null) return "—";
+    sec = Math.max(0, Math.floor(sec));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
+  }
+
+  function signalPill(label, count, threshold1, threshold2) {
+    if (count === 0) return `<span class="signal-pill signal-ok">${label} 0</span>`;
+    if (count < threshold1) return `<span class="signal-pill signal-warn">${label} ${count}</span>`;
+    return `<span class="signal-pill signal-high">${label} ${count}</span>`;
+  }
+
+  function presenceDot(p) {
+    const cls = { online:"dot-online", idle:"dot-idle", offline:"dot-offline" }[p] || "dot-offline";
+    return `<span class="presence-dot ${cls}"></span>`;
+  }
+
+  function cardSeverity(r) {
+    const f = r.flags || {};
+    const total = (f.paste||0) + (f.focus||0)*2 + (f.camera||0)*3 + (f.fullscreen||0) + (f.context_menu||0) + (f.large_paste||0)*2;
+    if (total >= 6 || (f.camera||0) >= 2) return "alert";
+    if (total >= 3 || r.needs_attention) return "warn";
+    if (r.presence === "online") return "ok";
+    return "offline";
+  }
+
+  function renderCards() {
+    const container = document.getElementById("cardsView");
+    if (!data || !data.rows.length) {
+      container.innerHTML = `<div class="empty-state" style="grid-column:1/-1;padding:40px 0;text-align:center;">Nobody has started this exam yet.</div>`;
+      return;
+    }
+    const elapsed = (Date.now() - fetchedAt) / 1000;
+    container.innerHTML = data.rows.map(r => {
+      const live = r.status === "in_progress";
+      const f = r.flags || {};
+      const remaining = live && r.seconds_remaining != null ? r.seconds_remaining - elapsed : null;
+      const severity = cardSeverity(r);
+      const pct = r.total_questions ? ((r.current_question||0) / r.total_questions * 100) : 0;
+
+      const alerts = [];
+      if ((f.camera||0) >= 2) alerts.push("Camera anomaly detected");
+      if ((f.large_paste||0) >= 1) alerts.push("Large paste event logged");
+      if ((f.focus||0) >= 5) alerts.push("Frequent tab switching");
+      if ((f.context_menu||0) >= 3) alerts.push("Repeated right-click attempts");
+
+      return `<div class="student-card ${severity}">
+        <div class="card-header">
+          <div>
+            <div class="card-name">${escapeText(r.student_name)}</div>
+            <div class="card-email">${escapeText(r.student_email)}</div>
+          </div>
+          <div class="card-status">
+            ${live
+              ? `<span>${presenceDot(r.presence)}<span style="font-size:0.8rem">${r.presence}</span></span>`
+              : `<span class="pill pill-low" style="font-size:0.75rem">${r.status}</span>`}
+            ${live && remaining !== null
+              ? `<span class="timer-val ${remaining < 300 ? 'timer-warn' : ''}">${fmtClock(remaining)}</span>`
+              : ""}
+          </div>
+        </div>
+
+        ${live && r.total_questions
+          ? `<div style="font-size:0.78rem;color:var(--text-faint);margin-bottom:4px;">
+              Question ${r.current_question||0} of ${r.total_questions}
+             </div>
+             <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>`
+          : ""}
+
+        <div class="signals" style="margin-top:10px;">
+          ${signalPill("pastes", f.paste||0, 3, 6)}
+          ${signalPill("tab sw", f.focus||0, 3, 6)}
+          ${signalPill("camera", f.camera||0, 1, 2)}
+          ${signalPill("fullscreen exits", f.fullscreen||0, 1, 3)}
+          ${signalPill("right-clicks", f.context_menu||0, 2, 4)}
+          ${signalPill("large paste", f.large_paste||0, 1, 2)}
+          ${live && r.seconds_since_seen != null
+            ? `<span class="signal-pill signal-ok" style="font-size:0.68rem">seen ${Math.floor(r.seconds_since_seen + elapsed)}s ago</span>`
+            : ""}
+        </div>
+
+        ${alerts.length ? `<div class="alert-banner" style="margin-top:8px;">${alerts.join(" · ")}</div>` : ""}
+      </div>`;
+    }).join("");
+  }
+
+  function renderTable() {
+    const elapsed = (Date.now() - fetchedAt) / 1000;
+    if (!data || !data.rows.length) {
+      document.getElementById("liveBody").innerHTML = `<tr><td colspan="11" class="empty-state">Nobody has started yet.</td></tr>`;
+      return;
+    }
+    document.getElementById("liveBody").innerHTML = data.rows.map(r => {
+      const live = r.status === "in_progress";
+      const f = r.flags || {};
+      const remaining = live && r.seconds_remaining != null ? r.seconds_remaining - elapsed : null;
+      const hl = r.needs_attention ? "box-shadow:inset 3px 0 0 var(--warn);" : "";
+      return `<tr style="${hl}">
+        <td><strong>${escapeText(r.student_name)}</strong><br><span class="hint">${escapeText(r.student_email)}</span></td>
+        <td>${live ? `<span class="presence-dot ${r.presence==="online"?"dot-online":r.presence==="idle"?"dot-idle":"dot-offline"}"></span>${r.presence}` : `<span class="pill pill-low">${r.status}</span>`}</td>
+        <td>${live && r.current_question ? `${r.current_question}/${r.total_questions}` : "—"}</td>
+        <td style="font-variant-numeric:tabular-nums;${remaining!==null&&remaining<300?"color:var(--warn);":""}">${live ? fmtClock(remaining) : "—"}</td>
+        <td>${f.paste||0}</td>
+        <td>${f.focus||0}</td>
+        <td>${f.camera||0}</td>
+        <td>${f.fullscreen||0}</td>
+        <td>${f.context_menu||0}</td>
+        <td>${f.large_paste||0}</td>
+        <td class="hint">${live && r.seconds_since_seen!=null ? Math.floor(r.seconds_since_seen+elapsed)+"s ago" : "—"}</td>
+      </tr>`;
+    }).join("");
+  }
+
+  function render() {
+    if (!data) return;
+    document.getElementById("examTitle").textContent = data.exam.title + " — live";
+
+    // Summary boxes
+    const s = data.summary;
+    const box = (icon_, cls, v, label) =>
+      `<div class="stat-box"><div class="stat-box-icon ${cls}">${icon(icon_)}</div><div class="stat-value">${v}</div><div class="stat-label">${label}</div></div>`;
+    document.getElementById("summary").innerHTML =
+      box("play",          "",       s.in_progress,    "Taking it now") +
+      box("checkCircle",   "",       s.online_now,     "Online right now") +
+      box("alertTriangle", s.needs_attention?"warn":"", s.needs_attention, "Need attention") +
+      box("send",          "violet", s.submitted,      "Submitted") +
+      (s.not_started !== null
+        ? box("clock",  "", s.not_started, `Not started (of ${s.enrolled})`)
+        : box("users",  "", s.started,     "Started"));
+
+    // Global alert banner
+    const highAlerts = (data.rows||[]).filter(r => cardSeverity(r) === "alert");
+    if (highAlerts.length) {
+      document.getElementById("alertBanner").style.display = "block";
+      document.getElementById("alertText").textContent =
+        `${highAlerts.length} student(s) with high integrity event count: ` +
+        highAlerts.map(r => r.student_name).join(", ");
+    } else {
+      document.getElementById("alertBanner").style.display = "none";
+    }
+
+    if (currentView === "cards") renderCards();
+    else renderTable();
+
+    applyIcons(document.getElementById("summary"));
+  }
+
+  function setConn(ok, text) {
+    const el = document.getElementById("connStatus");
+    el.textContent = text;
+    el.className = "pill " + (ok ? "pill-low" : "pill-high");
+  }
+
+  async function refresh() {
+    if (paused) return;
+    try {
+      data = await Api.liveView(examId);
+      fetchedAt = Date.now();
+      failures = 0;
+      setConn(true, "live · " + new Date().toLocaleTimeString());
+      render();
+    } catch (e) {
+      failures++;
+      setConn(false, failures > 1 ? "connection lost — retrying" : "retrying…");
+    }
+  }
+
+  function togglePause() {
+    paused = !paused;
+    document.getElementById("pauseBtn").textContent = paused ? "Resume" : "Pause";
+    if (paused) setConn(false, "paused"); else refresh();
+  }
+
+  refresh();
+  setInterval(refresh, 3000);
+  setInterval(render, 1000); // smooth timer countdown without network
+</script>
+</body>
+</html>

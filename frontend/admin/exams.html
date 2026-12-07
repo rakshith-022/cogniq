@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Exams — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar" id="sidebar"></nav>
+  <main class="main">
+    <div class="page-hero"><div><h1>All exams</h1><p>Every exam on the platform, across all teachers, with its current state.</p></div></div>
+    <div class="panel">
+      <div style="overflow-x:auto;"><table>
+        <thead><tr><th>Exam</th><th>Teacher</th><th>Course</th><th>State</th><th>In progress</th><th>Submitted</th><th>Results</th></tr></thead>
+        <tbody id="examBody"></tbody></table></div>
+      <div id="pager"></div>
+    </div>
+  </main>
+</div>
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  renderAdminSidebar("exams");
+  const me = Api.requireRole("admin");
+  if (me) document.getElementById("userChip").textContent = me.name + " · Admin";
+  async function load(page) {
+    const r = await Api.adminExams({ page: page || 1, page_size: 20 });
+    const cls = { open: "pill-low", upcoming: "pill-neutral", closed: "pill-borderline" };
+    document.getElementById("examBody").innerHTML = r.items.length ? r.items.map(e => `<tr>
+      <td><strong>${escapeText(e.title)}</strong>${e.is_practice ? ' <span class="pill pill-neutral">practice</span>' : ""}<br><span class="hint">${new Date(e.start_time).toLocaleString()} → ${new Date(e.end_time).toLocaleString()}</span></td>
+      <td>${escapeText(e.teacher)}</td><td>${escapeText(e.course || "—")}</td>
+      <td><span class="pill ${cls[e.state]}">${e.state}</span></td>
+      <td>${e.in_progress}</td><td>${e.submitted}</td>
+      <td><span class="pill ${e.results_released ? "pill-low" : "pill-neutral"}">${e.results_released ? "published" : "held back"}</span></td></tr>`).join("")
+      : `<tr><td colspan="7" class="empty-state">No exams yet.</td></tr>`;
+    renderPager("pager", r.page, r.pages, r.total, load);
+  }
+  load(1);
+</script>
+</body></html>

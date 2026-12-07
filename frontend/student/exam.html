@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Exam — COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+<style>
+  .proctor-strip {
+    position: fixed; top: 16px; right: 16px; width: 190px;
+    background: var(--bg-panel); border: 1px solid var(--border-soft);
+    border-radius: var(--radius); padding: 12px; z-index: 50;
+    box-shadow: var(--shadow-lift);
+    backdrop-filter: blur(6px);
+  }
+  .proctor-strip video { width: 100%; border-radius: 8px; background: #000; display: block; border: 1px solid var(--border-soft); }
+  .proctor-label { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-faint); margin-bottom: 6px; display: flex; align-items: center; gap: 5px; }
+  .proctor-status { font-size: 0.72rem; margin-top: 6px; }
+  /* Monaco editor container */
+  #monacoContainer { width: 100%; height: 340px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+  /* Paste warning banner */
+  .paste-warn-banner { background: rgba(245,166,35,0.12); border: 1px solid var(--warn); border-radius: var(--radius-sm); padding: 8px 12px; font-size: 0.82rem; color: var(--warn); display: flex; align-items: center; gap: 7px; margin-top: 8px; }
+</style>
+<!-- Monaco Editor (VS Code's editor) from CDN -->
+<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.44.0/min/vs/loader.js"></script>
+</head>
+<body>
+
+<!-- ============ CONSENT GATE ============ -->
+<div class="center-page" id="consentGate">
+  <div class="panel" style="width:560px;">
+    <div class="wordmark"><div class="wordmark-mark" data-icon="brain"></div>COGN<span>IQ</span></div>
+    <h2 style="margin-top:14px; display:flex; align-items:center; gap:8px;"><span data-icon="shield"></span>Before you begin</h2>
+    <p>This exam uses integrity monitoring. You should understand exactly what is and isn't recorded:</p>
+
+    <div class="panel panel-spine spine-low" style="background:var(--bg);">
+      <strong style="font-size:0.9rem; display:flex; align-items:center; gap:7px;"><span data-icon="eye"></span>What we record</strong>
+      <ul style="font-size:0.85rem; color:var(--text-dim); padding-left:18px; margin:8px 0 0;">
+        <li>Counts of keystrokes, edits, and pastes — not what you type</li>
+        <li>When you switch tabs or leave fullscreen</li>
+        <li>Whether a face is visible to your camera, checked in your browser</li>
+        <li>The length of anything already on your clipboard when you start</li>
+      </ul>
+    </div>
+
+    <div class="panel panel-spine spine-neutral" style="background:var(--bg);">
+      <strong style="font-size:0.9rem; display:flex; align-items:center; gap:7px;"><span data-icon="lock"></span>What we never record</strong>
+      <ul style="font-size:0.85rem; color:var(--text-dim); padding-left:18px; margin:8px 0 0;">
+        <li>Video or photographs — camera frames are analysed locally and discarded</li>
+        <li>The text content of your clipboard or your keystrokes</li>
+        <li>Anything outside this browser tab</li>
+      </ul>
+    </div>
+
+    <p style="font-size:0.85rem;">No result here decides anything on its own. Flagged sessions are reviewed
+    by your teacher, who makes the final call.</p>
+
+    <label class="flex-row" style="margin-top:14px;">
+      <input type="checkbox" id="consentBox" style="width:auto;">
+      <span style="color:var(--text); font-size:0.9rem;">I understand and consent to monitoring for this exam.</span>
+    </label>
+
+    <div class="flex-row" style="margin-top:16px;">
+      <button class="btn-primary" id="beginBtn" onclick="beginExam()" disabled><span data-icon="play"></span>Begin exam</button>
+      <a class="btn" href="/student/dashboard.html"><span data-icon="arrowLeft"></span>Cancel</a>
+    </div>
+    <div class="hint" id="gateStatus" style="margin-top:10px;"></div>
+  </div>
+</div>
+
+<!-- ============ EXAM ============ -->
+<div class="app-shell" id="examShell" style="display:none;">
+  <div class="proctor-strip" id="proctorStrip">
+    <div class="proctor-label"><span data-icon="camera"></span>Monitoring active</div>
+    <video id="proctorVideo" muted playsinline></video>
+    <div class="proctor-status" id="proctorStatus">Starting camera…</div>
+    <div class="proctor-status" id="clipboardStatus"></div>
+  </div>
+
+  <main class="main" style="max-width:820px; margin:0 auto;">
+    <div class="flex-between">
+      <h1 id="examTitle">Loading exam…</h1>
+      <div class="timer" id="timer" style="display:flex; align-items:center; gap:6px;"><span data-icon="clock"></span><span id="timerVal">--:--</span></div>
+    </div>
+
+    <div class="question-nav" id="questionNav"></div>
+    <!-- Monaco editor lives OUTSIDE questionArea so it isn't destroyed on question change -->
+    <div id="monacoContainer" style="display:none;"></div>
+    <div id="questionArea"></div>
+
+    <div class="flex-between" style="margin-top:20px;">
+      <div class="hint" id="saveStatus"></div>
+      <div class="flex-row">
+        <button class="btn-small" onclick="toggleHelp()" title="Keyboard shortcuts"><span data-icon="info"></span>Help</button>
+        <button class="btn-primary" onclick="finishExam()"><span data-icon="checkCircle"></span>Submit exam</button>
+      </div>
+    </div>
+    <!-- Keyboard shortcuts modal -->
+    <div id="helpModal" style="display:none; position:fixed; inset:0; background:rgba(10,15,28,0.85); z-index:200; align-items:center; justify-content:center; backdrop-filter:blur(4px);">
+      <div class="panel" style="width:400px; max-width:95vw;">
+        <div class="flex-between" style="margin-bottom:12px;">
+          <h2 style="margin:0;">Keyboard shortcuts</h2>
+          <button class="btn-small" onclick="document.getElementById('helpModal').style.display='none'">✕ Close</button>
+        </div>
+        <table style="width:100%; font-size:0.88rem;">
+          <tr><td style="padding:4px 8px 4px 0; color:var(--text-dim);">Alt + ←</td><td>Previous question</td></tr>
+          <tr><td style="padding:4px 8px 4px 0; color:var(--text-dim);">Alt + →</td><td>Next question</td></tr>
+          <tr><td style="padding:4px 8px 4px 0; color:var(--text-dim);">Alt + S</td><td>Save current answer</td></tr>
+          <tr><td style="padding:4px 8px 4px 0; color:var(--text-dim);">1–9</td><td>Go to question N (MCQ only when no input focused)</td></tr>
+        </table>
+        <p class="hint" style="margin-top:12px;">In coding questions, the Monaco editor captures most keystrokes. Use Alt shortcuts to navigate.</p>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script src="/js/telemetry.js"></script>
+<script src="/js/proctoring.js"></script>
+<script>
+  // ── Monaco Editor setup ──────────────────────────────────────────────────────
+  require.config({ paths: { vs: "https://cdn.jsdelivr.net/npm/monaco-editor@0.44.0/min/vs" } });
+  let _monaco = null, _monacoEditor = null, _currentCodingQuestionId = null;
+  const MONACO_LANG_MAP = { python: "python", javascript: "javascript", c: "c", cpp: "cpp", java: "java" };
+
+  function initMonacoEditor(initialCode, langKey) {
+    const container = document.getElementById("monacoContainer");
+    container.style.display = "block";
+    if (_monacoEditor) {
+      // Reuse existing editor — just swap model
+      const monacoLang = MONACO_LANG_MAP[langKey] || "plaintext";
+      _monacoEditor.getModel().dispose();
+      const model = _monaco.editor.createModel(initialCode || "", monacoLang);
+      _monacoEditor.setModel(model);
+    } else {
+      require(["vs/editor/editor.main"], function(monaco) {
+        _monaco = monaco;
+        const monacoLang = MONACO_LANG_MAP[langKey] || "plaintext";
+        _monacoEditor = monaco.editor.create(container, {
+          value: initialCode || "",
+          language: monacoLang,
+          theme: "vs-dark",
+          fontSize: 14,
+          fontFamily: "JetBrains Mono, Courier New, monospace",
+          minimap: { enabled: false },
+          scrollBeyondLastLine: false,
+          wordWrap: "on",
+          automaticLayout: true,
+          lineNumbers: "on",
+          folding: true,
+          tabSize: 4,
+        });
+        // Track pastes in Monaco
+        _monacoEditor.onDidPaste(() => {
+          if (telemetry && _currentCodingQuestionId != null)
+            telemetry.onPaste(_currentCodingQuestionId, _monacoEditor.getValue().length);
+          showPasteWarning();
+        });
+        // Autosave on change
+        _monacoEditor.onDidChangeModelContent(() => {
+          clearTimeout(window._autosave);
+          window._autosave = setTimeout(saveCurrentAnswer, 2000);
+        });
+      });
+    }
+  }
+
+  function getMonacoValue() {
+    return _monacoEditor ? _monacoEditor.getValue() : "";
+  }
+
+  function showPasteWarning() {
+    const el = document.getElementById("pasteWarn");
+    if (el) {
+      el.innerHTML = `<span data-icon="alertTriangle"></span> Paste recorded — this event is logged for your teacher's review.`;
+      applyIcons(el);
+    }
+  }
+
+  // ── Core exam state ──────────────────────────────────────────────────────────
+  const user = Api.requireRole("student");
+  const params = new URLSearchParams(window.location.search);
+  const examId = params.get("exam_id");
+
+  let submissionId = null, questions = [], currentIndex = 0;
+  let telemetry = null, proctor = null, answered = {}, timerInterval = null;
+  let availableLanguages = [];
+  let chosenLanguage = {};   // questionId -> language key
+  let _codeByQuestion = {};  // cache code per question when navigating away
+
+  document.getElementById("consentBox").addEventListener("change", (e) => {
+    document.getElementById("beginBtn").disabled = !e.target.checked;
+  });
+
+  async function beginExam() {
+    const gate = document.getElementById("gateStatus");
+    gate.textContent = "Starting session…";
+
+    const data = await Api.startExam(examId);
+    submissionId = data.submission_id;
+    questions = data.questions;
+    telemetry = new ExamTelemetry(submissionId);
+
+    try {
+      const langs = await Api.listLanguagesStatus();
+      availableLanguages = langs.languages || [];
+    } catch (e) { availableLanguages = []; }
+
+    document.getElementById("consentGate").style.display = "none";
+    document.getElementById("examShell").style.display = "flex";
+    document.getElementById("examTitle").textContent = data.exam.title;
+
+    proctor = new Proctoring(telemetry, {
+      videoEl: document.getElementById("proctorVideo"),
+      statusEl: document.getElementById("proctorStatus"),
+    });
+
+    // Clipboard pre-check must run inside the user gesture that started the exam.
+    const clip = await proctor.clipboardPreCheck();
+    const clipEl = document.getElementById("clipboardStatus");
+    if (clip.available && clip.length > 0) {
+      clipEl.textContent = `Clipboard had ${clip.length} chars at start`;
+      clipEl.style.color = "var(--warn)";
+    } else if (clip.available) {
+      clipEl.textContent = "Clipboard empty at start";
+      clipEl.style.color = "var(--text-faint)";
+    } else {
+      clipEl.textContent = "Clipboard check unavailable";
+      clipEl.style.color = "var(--text-faint)";
+    }
+
+    await proctor.startWebcam();
+    await proctor.requestFullscreen();
+
+    // Use the server-computed deadline, not the exam's raw end_time - this is
+    // whichever comes first: the exam's own window, or the student's personal
+    // duration from when they started (with any accommodation time multiplier
+    // applied). Using end_time directly would ignore extra-time accommodations.
+    startTimer(new Date(data.deadline));
+    startHeartbeat();
+    renderQuestion(0);
+  }
+
+  // Heartbeat: tells the server (and the teacher's live monitor) we're still
+  // here and on which question, and gets back the SERVER's time remaining so
+  // the countdown can't drift or be tampered with from the browser.
+  let heartbeatTimer = null;
+  async function beat() {
+    try {
+      const q = questions[currentIndex];
+      const r = await Api.heartbeat(submissionId, q ? q.id : null);
+      if (typeof r.seconds_remaining === "number" && r.status === "in_progress") {
+        window._deadline = new Date(Date.now() + r.seconds_remaining * 1000);
+      }
+    } catch (e) { /* a missed beat is harmless; the next one will land */ }
+  }
+  function startHeartbeat() { beat(); heartbeatTimer = setInterval(beat, 8000); }
+
+  function startTimer(endTime) {
+    timerInterval = setInterval(() => {
+      const diff = Math.max(0, (window._deadline || endTime) - new Date());
+      const mins = Math.floor(diff / 60000), secs = Math.floor((diff % 60000) / 1000);
+      document.getElementById("timerVal").textContent = `${mins}:${secs.toString().padStart(2, '0')}`;
+      document.getElementById("timer").classList.toggle("urgent", diff < 60000);
+      if (diff <= 0) { clearInterval(timerInterval); finishExam(true); }
+    }, 1000);
+  }
+
+  function renderNav() {
+    const nav = document.getElementById("questionNav");
+    nav.innerHTML = "";
+    questions.forEach((q, i) => {
+      const btn = document.createElement("button");
+      btn.className = "qnav-btn" + (answered[q.id] ? " answered" : "");
+      btn.textContent = i + 1;
+      btn.onclick = async () => { await saveCurrentAnswer(); renderQuestion(i); };
+      nav.appendChild(btn);
+    });
+  }
+
+  function renderQuestion(index) {
+    currentIndex = index;
+    const q = questions[index];
+    let bodyHtml = "";
+
+    if (q.type === "mcq") {
+      bodyHtml = q.options.map((opt, i) => `
+        <label style="display:flex; align-items:center; gap:8px; font-size:0.95rem; color:var(--text); margin:8px 0;">
+          <input type="radio" name="mcqOpt" value="${i}" style="width:auto;"> ${opt}
+        </label>`).join("");
+    } else if (q.type === "subjective") {
+      bodyHtml = `<textarea id="answerField" rows="8" placeholder="Type your answer here..."></textarea>`;
+    } else if (q.type === "coding") {
+      const current = chosenLanguage[q.id] || q.language || "python";
+      const langList = availableLanguages.length ? availableLanguages
+        : [{key: q.language || "python", label: q.language || "python", available: true}];
+      const opts = langList.map(l => {
+        const disabled = l.available === false ? "disabled" : "";
+        const label = l.available === false ? `${l.label} — not installed` : l.label;
+        return `<option value="${l.key}" ${l.key === current ? "selected" : ""} ${disabled}>${label}</option>`;
+      }).join("");
+      const anyUnavailable = langList.some(l => l.available === false);
+      bodyHtml = `
+        <div class="flex-row" style="margin-bottom:8px; flex-wrap:wrap;">
+          <label style="margin:0; font-size:0.8rem;">Language</label>
+          <select id="langSelect" style="width:auto;" onchange="changeLanguage(${q.id})">${opts}</select>
+          <span class="hint" id="langNote"></span>
+        </div>
+        ${anyUnavailable ? `<div class="hint" style="color:var(--warn); margin-bottom:8px;">${icon("alertTriangle")}Some languages are greyed out because their compiler isn't installed.</div>` : ""}
+        <div id="monacoPlaceholder" style="margin-bottom:4px;"><span class="hint">Loading editor…</span></div>
+        <div class="flex-row" style="margin-top:10px;">
+          <button class="btn-small btn-primary" onclick="runCode()"><span data-icon="play"></span>Run against test cases</button>
+          <span class="hint" id="runResult"></span>
+        </div>
+        <div id="runDetail"></div>`;
+    }
+
+    document.getElementById("questionArea").innerHTML = `
+      <div class="panel">
+        <div class="hint">Question ${index + 1} of ${questions.length} · ${q.marks} marks · ${q.type.toUpperCase()}</div>
+        <h2>${q.prompt}</h2>
+        ${bodyHtml}
+        <div id="pasteWarn" class="paste-warn-banner" style="display:none;"></div>
+      </div>
+      <div class="flex-row">
+        <button ${index === 0 ? "disabled" : ""} onclick="navTo(${index - 1})">${icon("arrowLeft")}Previous</button>
+        <button ${index === questions.length - 1 ? "disabled" : ""} onclick="navTo(${index + 1})">Next${icon("arrowRight")}</button>
+      </div>`;
+
+    // ── Monaco: move editor into the placeholder for coding questions ────────
+    const monacoContainer = document.getElementById("monacoContainer");
+    if (q.type === "coding") {
+      const placeholder = document.getElementById("monacoPlaceholder");
+      const initCode = _codeByQuestion[q.id] !== undefined
+        ? _codeByQuestion[q.id]
+        : (q.starter_code || STARTERS[chosenLanguage[q.id] || q.language || "python"] || "");
+      _currentCodingQuestionId = q.id;
+      if (placeholder) placeholder.replaceWith(monacoContainer);
+      monacoContainer.style.display = "block";
+      initMonacoEditor(initCode, chosenLanguage[q.id] || q.language || "python");
+    } else {
+      monacoContainer.style.display = "none";
+      _currentCodingQuestionId = null;
+    }
+
+    const field = document.getElementById("answerField");
+    if (field) {
+      attachTelemetryToField(field, telemetry, q.id);
+      // Show paste warning on EVERY paste
+      field.addEventListener("paste", async (e) => {
+        const text = (e.clipboardData || window.clipboardData).getData("text");
+        showPasteWarning();
+        const preExisting = await proctor.checkPasteAgainstPrecheck(q.id, text);
+        if (preExisting) {
+          const el = document.getElementById("pasteWarn");
+          if (el) el.innerHTML += " (matches pre-exam clipboard content)";
+        }
+      });
+      // Debounced autosave while typing.
+      field.addEventListener("input", () => {
+        clearTimeout(window._autosave);
+        window._autosave = setTimeout(saveCurrentAnswer, 2000);
+      });
+    }
+    renderNav();
+    applyIcons();
+  }
+
+  async function navTo(i) { await saveCurrentAnswer(); renderQuestion(i); }
+
+  const STARTERS = {
+    python: "# Read input with input(), print your answer\n",
+    javascript: "const lines = require('fs').readFileSync(0, 'utf8').split('\\n');\n",
+    c: "#include <stdio.h>\n\nint main(void) {\n    \n    return 0;\n}\n",
+    cpp: "#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    \n    return 0;\n}\n",
+    java: "import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        \n    }\n}\n",
+  };
+
+  function changeLanguage(questionId) {
+    const lang = document.getElementById("langSelect").value;
+    chosenLanguage[questionId] = lang;
+    const note = document.getElementById("langNote");
+    // Update Monaco language mode
+    if (_monacoEditor && _monaco) {
+      const monacoLang = MONACO_LANG_MAP[lang] || "plaintext";
+      _monaco.editor.setModelLanguage(_monacoEditor.getModel(), monacoLang);
+      // Only overwrite if it's still boilerplate
+      const current = _monacoEditor.getValue().trim();
+      const isBoilerplate = current === "" || Object.values(STARTERS).some(t => t.trim() === current);
+      if (isBoilerplate) {
+        _monacoEditor.setValue(STARTERS[lang] || "");
+        note.textContent = "";
+      } else {
+        note.textContent = "Editor kept — your code wasn't replaced.";
+      }
+    }
+    if (lang === "java") note.textContent += " Your public class must be named Main.";
+  }
+
+  async function runCode() {
+    const q = questions[currentIndex];
+    const code = q.type === "coding" ? getMonacoValue() : (document.getElementById("answerField") || {}).value || "";
+    const lang = chosenLanguage[q.id] || q.language || "python";
+    telemetry.onRunCode(q.id);
+    document.getElementById("runResult").textContent = "Running…";
+    try {
+      const result = await Api.runCode({ submission_id: submissionId, question_id: q.id, code, language: lang });
+      document.getElementById("runResult").textContent = `${result.passed}/${result.total} test cases passed`;
+      const detail = document.getElementById("runDetail");
+      if (result.results && result.results.length) {
+        detail.innerHTML = result.results.map(r => `
+          <div class="hint" style="margin-top:4px;">
+            ${r.passed ? "✅ PASS" : "❌ FAIL"} · input <code>${r.input}</code> · expected <code>${r.expected}</code> · got <code>${r.actual || "(nothing)"}</code>
+            ${r.stderr ? `<div style="color:var(--danger)">${r.stderr.split("\n").slice(-2).join(" ")}</div>` : ""}
+          </div>`).join("");
+      } else if (result.compile_error) {
+        document.getElementById("runResult").textContent = "Compilation failed";
+        detail.innerHTML = `<div class="panel" style="background:var(--bg); margin-top:8px;"><strong style="color:var(--danger); font-size:0.85rem;">Compiler output</strong><pre style="font-size:0.75rem; color:var(--text-dim); white-space:pre-wrap; margin:6px 0 0;">${result.compile_error.replace(/</g,"&lt;")}</pre></div>`;
+      } else if (result.error) {
+        detail.innerHTML = `<div class="error-msg">${result.error}</div>`;
+      }
+    } catch (e) {
+      document.getElementById("runResult").textContent = "Error: " + e.message;
+    }
+  }
+
+  async function saveCurrentAnswer() {
+    const q = questions[currentIndex];
+    if (!q) return;
+    let payload = { question_id: q.id };
+    if (q.type === "mcq") {
+      const checked = document.querySelector('input[name="mcqOpt"]:checked');
+      if (!checked) return;
+      payload.selected_option_index = parseInt(checked.value);
+    } else if (q.type === "coding") {
+      const code = getMonacoValue();
+      if (!code.trim()) return;
+      _codeByQuestion[q.id] = code;  // cache for navigation
+      payload.answer_text = code;
+      payload.language = chosenLanguage[q.id] || q.language || "python";
+    } else {
+      const field = document.getElementById("answerField");
+      if (!field || !field.value.trim()) return;
+      payload.answer_text = field.value;
+    }
+    answered[q.id] = true;
+    try {
+      await Api.submitAnswer(payload);
+      document.getElementById("saveStatus").textContent = "✓ Saved " + new Date().toLocaleTimeString();
+    } catch (e) {
+      document.getElementById("saveStatus").textContent = "Save failed — retrying";
+    }
+  }
+
+  // ── Help modal & keyboard navigation shortcuts ───────────────────────────
+  function toggleHelp() {
+    const m = document.getElementById("helpModal");
+    m.style.display = (m.style.display === "none" || !m.style.display) ? "flex" : "none";
+  }
+  document.addEventListener("keydown", (e) => {
+    if (!submissionId) return;
+    if (e.altKey && e.key === "ArrowLeft" && currentIndex > 0) {
+      e.preventDefault(); navTo(currentIndex - 1);
+    } else if (e.altKey && e.key === "ArrowRight" && currentIndex < questions.length - 1) {
+      e.preventDefault(); navTo(currentIndex + 1);
+    } else if (e.altKey && (e.key === "s" || e.key === "S")) {
+      e.preventDefault();
+      saveCurrentAnswer().then(() => showToast("Answer saved", { kind: "success" }));
+    } else if (e.key === "Escape") {
+      const m = document.getElementById("helpModal");
+      if (m) m.style.display = "none";
+    }
+  });
+
+  async function finishExam(auto = false) {
+    if (!auto && !confirm("Submit the exam? You won't be able to change your answers after this.")) return;
+    await saveCurrentAnswer();
+    if (proctor) proctor.stop();
+    if (telemetry) telemetry.stop();
+    clearInterval(timerInterval);
+    clearInterval(heartbeatTimer);
+    try { await Api.finalizeSubmission(submissionId); } catch (e) { /* already submitted */ }
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    window.location.href = "/student/insights.html?just_submitted=1";
+  }
+</script>
+</body>
+</html>

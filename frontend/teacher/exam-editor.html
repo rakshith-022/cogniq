@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Edit Exam – COGNIQ</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <nav class="sidebar">
+    <div class="wordmark"><div class="wordmark-mark" data-icon="brain"></div>COGN<span>IQ</span></div>
+    <div class="tagline">Teacher portal</div>
+    <a class="nav-link active" href="/teacher/dashboard.html" data-icon="grid">My exams</a>
+    <a class="nav-link" href="/teacher/courses.html" data-icon="users">Courses</a>
+    <a class="nav-link" href="/teacher/create-exam.html" data-icon="plus">Create exam</a>
+    <div class="nav-spacer"></div>
+    <div class="user-chip" id="userChip"></div>
+    <button class="logout-btn" onclick="Api.clearSession(); window.location.href='/index.html';" data-icon="logout">Log out</button>
+  </nav>
+
+  <main class="main">
+    <div class="page-hero">
+      <div>
+        <h1 id="pageTitle">Edit exam</h1>
+        <p id="pageSubtitle" class="hint"></p>
+      </div>
+      <a class="btn btn-small" href="/teacher/dashboard.html"><span data-icon="grid"></span>Back to dashboard</a>
+    </div>
+
+    <!-- Settings Panel -->
+    <div class="panel" style="margin-bottom:20px;">
+      <div class="flex-between" style="margin-bottom:14px;">
+        <h2 style="margin:0; display:flex; align-items:center; gap:8px;"><span data-icon="sliders"></span>Exam settings</h2>
+        <button class="btn-small btn-primary" onclick="saveSettings()"><span data-icon="checkCircle"></span>Save settings</button>
+      </div>
+      <div class="stat-grid">
+        <div>
+          <label>Title</label>
+          <input type="text" id="sTitle">
+        </div>
+        <div>
+          <label>Duration (min)</label>
+          <input type="number" id="sDuration">
+        </div>
+        <div>
+          <label>Starts</label>
+          <input type="datetime-local" id="sStart">
+        </div>
+        <div>
+          <label>Ends</label>
+          <input type="datetime-local" id="sEnd">
+        </div>
+      </div>
+      <textarea id="sDesc" rows="2" placeholder="Description" style="margin-top:12px;"></textarea>
+      <div class="flex-row" style="margin-top:12px; flex-wrap:wrap; gap:16px;">
+        <label class="flex-row" style="margin:0;"><input type="checkbox" id="sShuffle" style="width:auto;"> <span>Shuffle questions</span></label>
+        <label class="flex-row" style="margin:0;"><input type="checkbox" id="sPractice" style="width:auto;"> <span>Practice mode</span></label>
+        <label class="flex-row" style="margin:0;"><input type="checkbox" id="sRelease" style="width:auto;"> <span>Publish results to students</span></label>
+      </div>
+      <div id="settingsError" class="error-msg" style="margin-top:8px;"></div>
+    </div>
+
+    <!-- Questions Panel -->
+    <div class="flex-between" style="margin-bottom:12px;">
+      <h2 style="display:flex; align-items:center; gap:8px; margin:0;"><span data-icon="list"></span>Questions</h2>
+      <div class="flex-row">
+        <button class="btn-small" onclick="addQ('mcq')"><span data-icon="checkCircle"></span>Add MCQ</button>
+        <button class="btn-small" onclick="addQ('subjective')"><span data-icon="fileText"></span>Add Subjective</button>
+        <button class="btn-small" onclick="addQ('coding')"><span data-icon="code"></span>Add Coding</button>
+      </div>
+    </div>
+
+    <div id="questionsList"></div>
+    <div id="addStatus" class="hint" style="margin-top:8px;"></div>
+  </main>
+</div>
+
+<script src="/js/icons.js"></script>
+<script src="/js/api.js"></script>
+<script>
+  const user = Api.requireRole("teacher");
+  if (user) document.getElementById("userChip").textContent = user.name + " · Teacher";
+
+  const params = new URLSearchParams(location.search);
+  const EXAM_ID = parseInt(params.get("exam_id"));
+  if (!EXAM_ID) { alert("No exam_id specified"); location.href = "/teacher/dashboard.html"; }
+
+  const LANG_OPTS = ["python","javascript","c","cpp","java"].map(l =>
+    `<option value="${l}">${{python:"Python 3",javascript:"JavaScript (Node)",c:"C (gcc)",cpp:"C++ (g++)",java:"Java"}[l]}</option>`
+  ).join("");
+
+  async function load() {
+    const [exam, { questions }] = await Promise.all([
+      Api.request(`/exams/${EXAM_ID}`),
+      Api.request(`/exams/${EXAM_ID}/questions`),
+    ]);
+    document.getElementById("pageTitle").textContent = `Edit: ${exam.title}`;
+    document.getElementById("pageSubtitle").textContent = `${questions.length} question${questions.length!==1?'s':''} · ${exam.duration_minutes} min`;
+    // Fill settings
+    document.getElementById("sTitle").value = exam.title || "";
+    document.getElementById("sDuration").value = exam.duration_minutes || 60;
+    document.getElementById("sDesc").value = exam.description || "";
+    document.getElementById("sShuffle").checked = !!exam.shuffle_questions;
+    document.getElementById("sPractice").checked = !!exam.is_practice;
+    document.getElementById("sRelease").checked = !!exam.results_released;
+    const toLocal = iso => iso ? iso.replace("Z","").slice(0,16) : "";
+    document.getElementById("sStart").value = toLocal(exam.start_time);
+    document.getElementById("sEnd").value = toLocal(exam.end_time);
+    // Render questions
+    const container = document.getElementById("questionsList");
+    container.innerHTML = "";
+    questions.forEach(q => renderQuestion(q, container));
+    applyIcons();
+  }
+
+  function renderQuestion(q, container) {
+    const div = document.createElement("div");
+    div.className = "panel";
+    div.id = `qcard-${q.id}`;
+    div.style.marginBottom = "14px";
+    const typeLabel = { mcq: "MCQ", subjective: "Subjective", coding: "Coding" }[q.type] || q.type;
+
+    let extraHtml = "";
+    if (q.type === "mcq") {
+      extraHtml = `
+        <label>Options (one per line)</label>
+        <textarea class="q-options" rows="4">${(q.options||[]).join("\n")}</textarea>
+        <label>Correct option index (0-based)</label>
+        <input type="number" class="q-correct" value="${q.correct_option_index ?? 0}" style="max-width:120px;">`;
+    } else if (q.type === "subjective") {
+      extraHtml = `
+        <label>Reference answers (one per line)</label>
+        <textarea class="q-refs" rows="3">${(q.reference_answers||[]).join("\n")}</textarea>`;
+    } else if (q.type === "coding") {
+      const selLang = LANG_OPTS.replace(`value="${q.language}"`, `value="${q.language}" selected`);
+      extraHtml = `
+        <label>Language</label>
+        <select class="q-lang" style="width:auto;">${selLang}</select>
+        <label>Starter code</label>
+        <textarea class="q-starter code-editor" rows="3">${q.starter_code||""}</textarea>
+        <label>Test cases JSON</label>
+        <textarea class="q-tests" rows="3">${JSON.stringify(q.test_cases||[])}</textarea>`;
+    }
+
+    div.innerHTML = `
+      <div class="flex-between" style="margin-bottom:10px;">
+        <span class="pill pill-neutral" style="font-size:0.78rem;">${typeLabel} · ${q.marks} mark${q.marks!==1?'s':''}</span>
+        <div class="flex-row">
+          <button class="btn-small btn-primary" onclick="saveQuestion(${q.id})"><span data-icon="checkCircle"></span>Save</button>
+          <button class="btn-small btn-danger" onclick="deleteQuestion(${q.id})"><span data-icon="trash"></span>Delete</button>
+        </div>
+      </div>
+      <label>Prompt</label>
+      <textarea class="q-prompt" rows="2">${q.prompt||""}</textarea>
+      <label>Marks</label>
+      <input type="number" class="q-marks" value="${q.marks}" style="max-width:120px; margin-bottom:10px;">
+      ${extraHtml}
+      <div class="q-status hint" style="margin-top:6px;"></div>`;
+    container.appendChild(div);
+    applyIcons(div);
+  }
+
+  async function saveSettings() {
+    const payload = {
+      title: document.getElementById("sTitle").value.trim(),
+      description: document.getElementById("sDesc").value.trim(),
+      duration_minutes: parseInt(document.getElementById("sDuration").value)||60,
+      shuffle_questions: document.getElementById("sShuffle").checked,
+      is_practice: document.getElementById("sPractice").checked,
+      results_released: document.getElementById("sRelease").checked,
+    };
+    const s = document.getElementById("sStart").value;
+    const e = document.getElementById("sEnd").value;
+    if (s) payload.start_time = new Date(s).toISOString();
+    if (e) payload.end_time = new Date(e).toISOString();
+    try {
+      await Api.request(`/exams/${EXAM_ID}`, { method:"PATCH", body: JSON.stringify(payload) });
+      showToast("Settings saved", { kind:"success" });
+      document.getElementById("settingsError").textContent = "";
+      document.getElementById("pageTitle").textContent = `Edit: ${payload.title}`;
+    } catch(err) {
+      document.getElementById("settingsError").textContent = err.message;
+    }
+  }
+
+  async function saveQuestion(qId) {
+    const card = document.getElementById(`qcard-${qId}`);
+    const statusEl = card.querySelector(".q-status");
+    statusEl.textContent = "Saving…";
+    const payload = {
+      prompt: card.querySelector(".q-prompt").value.trim(),
+      marks: parseFloat(card.querySelector(".q-marks").value)||1,
+    };
+    const opts = card.querySelector(".q-options");
+    if (opts) payload.options = opts.value.split("\n").map(s=>s.trim()).filter(Boolean);
+    const corr = card.querySelector(".q-correct");
+    if (corr) payload.correct_option_index = parseInt(corr.value)||0;
+    const refs = card.querySelector(".q-refs");
+    if (refs) payload.reference_answers = refs.value.split("\n").map(s=>s.trim()).filter(Boolean);
+    const lang = card.querySelector(".q-lang");
+    if (lang) payload.language = lang.value;
+    const starter = card.querySelector(".q-starter");
+    if (starter) payload.starter_code = starter.value;
+    const tests = card.querySelector(".q-tests");
+    if (tests) { try { payload.test_cases = JSON.parse(tests.value||"[]"); } catch { statusEl.textContent = "Invalid test cases JSON"; return; } }
+    try {
+      await Api.request(`/exams/${EXAM_ID}/questions/${qId}`, { method:"PATCH", body: JSON.stringify(payload) });
+      statusEl.textContent = "✓ Saved";
+      statusEl.style.color = "var(--success)";
+      setTimeout(()=>{ statusEl.textContent=""; statusEl.style.color=""; }, 2000);
+    } catch(err) {
+      statusEl.textContent = "Error: " + err.message;
+      statusEl.style.color = "var(--danger)";
+    }
+  }
+
+  async function deleteQuestion(qId) {
+    if (!confirm("Delete this question? This cannot be undone.")) return;
+    try {
+      await Api.request(`/exams/${EXAM_ID}/questions/${qId}`, { method:"DELETE" });
+      document.getElementById(`qcard-${qId}`).remove();
+      showToast("Question deleted", { kind:"warn" });
+    } catch(err) { showToast(err.message, { kind:"error" }); }
+  }
+
+  async function addQ(type) {
+    const st = document.getElementById("addStatus");
+    st.textContent = "Adding…";
+    const defaults = { mcq:{prompt:"New MCQ",marks:2,options:["Option A","Option B","Option C","Option D"],correct_option_index:0},
+                       subjective:{prompt:"New subjective question",marks:5,reference_answers:["Sample answer"]},
+                       coding:{prompt:"New coding question",marks:8,language:"python",starter_code:"# write your code here\n",test_cases:[{input:"",expected_output:""}]} };
+    try {
+      const q = await Api.request(`/exams/${EXAM_ID}/questions`, { method:"POST", body: JSON.stringify({type, ...defaults[type]}) });
+      const container = document.getElementById("questionsList");
+      renderQuestion(q, container);
+      showToast(`${type.toUpperCase()} question added`, { kind:"success" });
+      st.textContent = "";
+    } catch(err) { st.textContent = "Error: " + err.message; }
+  }
+
+  load();
+</script>
+</body>
+</html>
